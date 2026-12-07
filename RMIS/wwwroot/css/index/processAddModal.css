@@ -1,12 +1,12 @@
 /* ==========================================================================
-   processAddModal.css - 歷程記錄新增表單 Modal 樣式
+   processAddModal.css - 歷程記錄新增/編輯表單 Modal 樣式
    ========================================================================== */
 
 /* ==========================================================================
    1. Modal 容器
    ========================================================================== */
 
-#process-add-modal, #all-process-add-modal {
+#process-add-modal, #all-process-add-modal, #all-process-edit-modal {
     position: fixed;
     top: 0;
     left: 0;
@@ -18,13 +18,14 @@
     justify-content: center;
 }
 
-#process-add-modal.hidden, #all-process-add-modal.hidden {
+#process-add-modal.hidden, #all-process-add-modal.hidden, #all-process-edit-modal.hidden {
     display: none !important;
 }
 
 /* 背景遮罩 */
 #process-add-modal .process-modal-backdrop,
-#all-process-add-modal .process-modal-backdrop {
+#all-process-add-modal .process-modal-backdrop,
+#all-process-edit-modal .process-modal-backdrop {
     position: absolute;
     top: 0;
     left: 0;
@@ -36,7 +37,8 @@
 
 /* Modal 主容器 */
 #process-add-modal .process-modal-container,
-#all-process-add-modal .process-modal-container {
+#all-process-add-modal .process-modal-container,
+#all-process-edit-modal .process-modal-container {
     position: relative;
     width: 90%;
     max-width: 800px;
@@ -65,7 +67,8 @@
    ========================================================================== */
 
 #process-add-modal .process-modal-header,
-#all-process-add-modal .process-modal-header {
+#all-process-add-modal .process-modal-header,
+#all-process-edit-modal .process-modal-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -76,7 +79,8 @@
 }
 
 #process-add-modal .process-modal-header .modal-title,
-#all-process-add-modal .process-modal-header .modal-title {
+#all-process-add-modal .process-modal-header .modal-title,
+#all-process-edit-modal .process-modal-header .modal-title {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -87,12 +91,14 @@
 }
 
 #process-add-modal .process-modal-header .modal-title i,
-#all-process-add-modal .process-modal-header .modal-title i {
+#all-process-add-modal .process-modal-header .modal-title i,
+#all-process-edit-modal .process-modal-header .modal-title i {
     color: #3b82f6;
 }
 
 #process-add-modal .btn-modal-close,
-#all-process-add-modal .btn-modal-close {
+#all-process-add-modal .btn-modal-close,
+#all-process-edit-modal .btn-modal-close {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -108,7 +114,8 @@
 }
 
 #process-add-modal .btn-modal-close:hover,
-#all-process-add-modal .btn-modal-close:hover {
+#all-process-add-modal .btn-modal-close:hover,
+#all-process-edit-modal .btn-modal-close:hover {
     background: #fee2e2;
     color: #dc2626;
 }
@@ -118,7 +125,8 @@
    ========================================================================== */
 
 #process-add-modal .process-modal-body,
-#all-process-add-modal .process-modal-body {
+#all-process-add-modal .process-modal-body,
+#all-process-edit-modal .process-modal-body {
     flex: 1;
     overflow-y: auto;
     padding: 24px;
@@ -126,12 +134,14 @@
 }
 
 #process-add-modal .process-modal-body::-webkit-scrollbar,
-#all-process-add-modal .process-modal-body::-webkit-scrollbar {
+#all-process-add-modal .process-modal-body::-webkit-scrollbar,
+#all-process-edit-modal .process-modal-body::-webkit-scrollbar {
     width: 6px;
 }
 
 #process-add-modal .process-modal-body::-webkit-scrollbar-thumb,
-#all-process-add-modal .process-modal-body::-webkit-scrollbar-thumb {
+#all-process-add-modal .process-modal-body::-webkit-scrollbar-thumb,
+#all-process-edit-modal .process-modal-body::-webkit-scrollbar-thumb {
     background: #cbd5e1;
     border-radius: 3px;
 }
@@ -141,32 +151,37 @@
    ========================================================================== */
 
 #process-add-modal .process-form,
-#all-process-add-modal .process-form {
+#all-process-add-modal .process-form,
+#all-process-edit-modal .process-form {
     display: block;
 }
 
 #process-add-modal .process-form.hidden,
-#all-process-add-modal .process-form.hidden {
+#all-process-add-modal .process-form.hidden,
+#all-process-edit-modal .process-form.hidden {
     display: none !important;
 }
 
 /* 表單區塊 */
 #process-add-modal .form-section,
-#all-process-add-modal .form-section {
+#all-process-add-modal .form-section,
+#all-process-edit-modal .form-section {
     margin-bottom: 28px;
     padding-bottom: 20px;
     border-bottom: 1px solid #f1f5f9;
 }
 
 #process-add-modal .form-section:last-child,
-#all-process-add-modal .form-section:last-child {
+#all-process-add-modal .form-section:last-child,
+#all-process-edit-modal .form-section:last-child {
     margin-bottom: 0;
     padding-bottom: 0;
     border-bottom: none;
 }
 
 #process-add-modal .section-title,
-#all-process-add-modal .section-title {
+#all-process-add-modal .section-title,
+#all-process-edit-modal .section-title {
     font-size: 1rem;
     font-weight: 600;
     color: #334155;
@@ -177,59 +192,69 @@
 
 /* 表單列 */
 #process-add-modal .form-row,
-#all-process-add-modal .form-row {
+#all-process-add-modal .form-row,
+#all-process-edit-modal .form-row {
     display: flex;
     gap: 16px;
     margin-bottom: 16px;
 }
 
 #process-add-modal .form-row:last-child,
-#all-process-add-modal .form-row:last-child {
+#all-process-add-modal .form-row:last-child,
+#all-process-edit-modal .form-row:last-child {
     margin-bottom: 0;
 }
 
 /* 表單群組 */
 #process-add-modal .form-group,
-#all-process-add-modal .form-group {
+#all-process-add-modal .form-group,
+#all-process-edit-modal .form-group {
     display: flex;
     flex-direction: column;
 }
 
 /* 日期欄位組合樣式 */
 #process-add-modal .form-group .input-group,
-#all-process-add-modal .form-group .input-group {
+#all-process-add-modal .form-group .input-group,
+#all-process-edit-modal .form-group .input-group {
     display: flex;
     gap: 8px;
 }
 
 #process-add-modal .form-group .input-group select,
-#all-process-add-modal .form-group .input-group select {
+#all-process-add-modal .form-group .input-group select,
+#all-process-edit-modal .form-group .input-group select {
     flex: 0 0 100px;
 }
 
 #process-add-modal .form-group .input-group input[type="date"],
-#all-process-add-modal .form-group .input-group input[type="date"] {
+#all-process-add-modal .form-group .input-group input[type="date"],
+#all-process-edit-modal .form-group .input-group input[type="date"] {
     flex: 1;
 }
 
 #process-add-modal .form-group.col-4,
-#all-process-add-modal .form-group.col-4 {
+#all-process-add-modal .form-group.col-4,
+#all-process-edit-modal .form-group.col-4 {
     flex: 0 0 calc(33.333% - 11px);
 }
 
 #process-add-modal .form-group.col-6,
-#all-process-add-modal .form-group.col-6 {
+#all-process-add-modal .form-group.col-6,
+#all-process-edit-modal .form-group.col-6 {
     flex: 0 0 calc(50% - 8px);
 }
 
 #process-add-modal .form-group.col-12,
-#all-process-add-modal .form-group.col-12 {
+#all-process-add-modal .form-group.col-12,
+#all-process-edit-modal .form-group.col-12 {
     flex: 0 0 100%;
 }
 
 /* Label */
 #process-add-modal .form-group label,
-#all-process-add-modal .form-group label {
+#all-process-add-modal .form-group label,
+#all-process-edit-modal .form-group label {
     font-size: 0.9rem !important;
     font-weight: 500;
     color: #475569;
@@ -237,14 +262,16 @@
 }
 
 #process-add-modal .form-group label .required,
-#all-process-add-modal .form-group label .required {
+#all-process-add-modal .form-group label .required,
+#all-process-edit-modal .form-group label .required {
     color: #dc2626;
     margin-left: 2px;
 }
 
 /* Input & Select & Textarea */
 #process-add-modal .form-group .form-control,
-#all-process-add-modal .form-group .form-control {
+#all-process-add-modal .form-group .form-control,
+#all-process-edit-modal .form-group .form-control {
     width: 100%;
     padding: 10px 12px;
     font-size: 0.95rem;
@@ -256,25 +283,29 @@
 }
 
 #process-add-modal .form-group .form-control:focus,
-#all-process-add-modal .form-group .form-control:focus {
+#all-process-add-modal .form-group .form-control:focus,
+#all-process-edit-modal .form-group .form-control:focus {
     outline: none;
     border-color: #3b82f6;
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
 }
 
 #process-add-modal .form-group .form-control::placeholder,
-#all-process-add-modal .form-group .form-control::placeholder {
+#all-process-add-modal .form-group .form-control::placeholder,
+#all-process-edit-modal .form-group .form-control::placeholder {
     color: #94a3b8;
 }
 
 #process-add-modal .form-group textarea.form-control,
-#all-process-add-modal .form-group textarea.form-control {
+#all-process-add-modal .form-group textarea.form-control,
+#all-process-edit-modal .form-group textarea.form-control {
     resize: vertical;
     min-height: 80px;
 }
 
 #process-add-modal .form-group select.form-control,
-#all-process-add-modal .form-group select.form-control {
+#all-process-add-modal .form-group select.form-control,
+#all-process-edit-modal .form-group select.form-control {
     cursor: pointer;
 }
 
@@ -283,7 +314,8 @@
    ========================================================================== */
 
 #process-add-modal .file-upload-area,
-#all-process-add-modal .file-upload-area {
+#all-process-add-modal .file-upload-area,
+#all-process-edit-modal .file-upload-area {
     position: relative;
     border: 2px dashed #cbd5e1;
     border-radius: 8px;
@@ -295,19 +327,22 @@
 }
 
 #process-add-modal .file-upload-area:hover,
-#all-process-add-modal .file-upload-area:hover {
+#all-process-add-modal .file-upload-area:hover,
+#all-process-edit-modal .file-upload-area:hover {
     border-color: #3b82f6;
     background: #eff6ff;
 }
 
 #process-add-modal .file-upload-area.dragover,
-#all-process-add-modal .file-upload-area.dragover {
+#all-process-add-modal .file-upload-area.dragover,
+#all-process-edit-modal .file-upload-area.dragover {
     border-color: #3b82f6;
     background: #dbeafe;
 }
 
 #process-add-modal .file-input,
-#all-process-add-modal .file-input {
+#all-process-add-modal .file-input,
+#all-process-edit-modal .file-input {
     position: absolute;
     top: 0;
     left: 0;
@@ -318,31 +353,36 @@
 }
 
 #process-add-modal .file-upload-hint,
-#all-process-add-modal .file-upload-hint {
+#all-process-add-modal .file-upload-hint,
+#all-process-edit-modal .file-upload-hint {
     pointer-events: none;
 }
 
 #process-add-modal .file-upload-hint i,
-#all-process-add-modal .file-upload-hint i {
+#all-process-add-modal .file-upload-hint i,
+#all-process-edit-modal .file-upload-hint i {
     font-size: 2.5rem;
     color: #94a3b8;
     margin-bottom: 10px;
 }
 
 #process-add-modal .file-upload-hint p,
-#all-process-add-modal .file-upload-hint p {
+#all-process-add-modal .file-upload-hint p,
+#all-process-edit-modal .file-upload-hint p {
     font-size: 1rem;
     color: #475569;
     margin: 0 0 5px 0;
 }
 
 #process-add-modal .file-upload-hint span,
-#all-process-add-modal .file-upload-hint span {
+#all-process-add-modal .file-upload-hint span,
+#all-process-edit-modal .file-upload-hint span {
     font-size: 0.8rem;
     color: #94a3b8;
 }
 
-#all-process-add-modal .file-upload-hint .file-upload-limit {
+#all-process-add-modal .file-upload-hint .file-upload-limit,
+#all-process-edit-modal .file-upload-hint .file-upload-limit {
     display: block;
     margin-top: 4px;
     color: #d97706;
@@ -350,12 +390,14 @@
 
 /* 檔案列表 */
 #process-add-modal .file-list,
-#all-process-add-modal .file-list {
+#all-process-add-modal .file-list,
+#all-process-edit-modal .file-list {
     margin-top: 12px;
 }
 
 #process-add-modal .file-list-item,
-#all-process-add-modal .file-list-item {
+#all-process-add-modal .file-list-item,
+#all-process-edit-modal .file-list-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -367,12 +409,14 @@
 }
 
 #process-add-modal .file-list-item:last-child,
-#all-process-add-modal .file-list-item:last-child {
+#all-process-add-modal .file-list-item:last-child,
+#all-process-edit-modal .file-list-item:last-child {
     margin-bottom: 0;
 }
 
 #process-add-modal .file-list-item .file-info,
-#all-process-add-modal .file-list-item .file-info {
+#all-process-add-modal .file-list-item .file-info,
+#all-process-edit-modal .file-list-item .file-info {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -380,13 +424,15 @@
 }
 
 #process-add-modal .file-list-item .file-icon,
-#all-process-add-modal .file-list-item .file-icon {
+#all-process-add-modal .file-list-item .file-icon,
+#all-process-edit-modal .file-list-item .file-icon {
     color: #3b82f6;
     font-size: 1.2rem;
 }
 
 #process-add-modal .file-list-item .file-name,
-#all-process-add-modal .file-list-item .file-name {
+#all-process-add-modal .file-list-item .file-name,
+#all-process-edit-modal .file-list-item .file-name {
     font-size: 0.9rem;
     color: #334155;
     white-space: nowrap;
@@ -395,14 +441,16 @@
 }
 
 #process-add-modal .file-list-item .file-size,
-#all-process-add-modal .file-list-item .file-size {
+#all-process-add-modal .file-list-item .file-size,
+#all-process-edit-modal .file-list-item .file-size {
     font-size: 0.8rem;
     color: #94a3b8;
     white-space: nowrap;
 }
 
 #process-add-modal .file-list-item .btn-remove-file,
-#all-process-add-modal .file-list-item .btn-remove-file {
+#all-process-add-modal .file-list-item .btn-remove-file,
+#all-process-edit-modal .file-list-item .btn-remove-file {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -417,7 +465,8 @@
 }
 
 #process-add-modal .file-list-item .btn-remove-file:hover,
-#all-process-add-modal .file-list-item .btn-remove-file:hover {
+#all-process-add-modal .file-list-item .btn-remove-file:hover,
+#all-process-edit-modal .file-list-item .btn-remove-file:hover {
     background: #fee2e2;
     color: #dc2626;
 }
@@ -427,7 +476,8 @@
    ========================================================================== */
 
 #process-add-modal .process-modal-footer,
-#all-process-add-modal .process-modal-footer {
+#all-process-add-modal .process-modal-footer,
+#all-process-edit-modal .process-modal-footer {
     display: flex;
     justify-content: flex-end;
     gap: 12px;
@@ -438,7 +488,8 @@
 }
 
 #process-add-modal .process-modal-footer .btn,
-#all-process-add-modal .process-modal-footer .btn {
+#all-process-add-modal .process-modal-footer .btn,
+#all-process-edit-modal .process-modal-footer .btn {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -451,28 +502,32 @@
 }
 
 #process-add-modal .process-modal-footer .btn-outline-secondary,
-#all-process-add-modal .process-modal-footer .btn-outline-secondary {
+#all-process-add-modal .process-modal-footer .btn-outline-secondary,
+#all-process-edit-modal .process-modal-footer .btn-outline-secondary {
     background: #ffffff;
     border: 1px solid #cbd5e1;
     color: #64748b;
 }
 
 #process-add-modal .process-modal-footer .btn-outline-secondary:hover,
-#all-process-add-modal .process-modal-footer .btn-outline-secondary:hover {
+#all-process-add-modal .process-modal-footer .btn-outline-secondary:hover,
+#all-process-edit-modal .process-modal-footer .btn-outline-secondary:hover {
     background: #f1f5f9;
     border-color: #94a3b8;
     color: #475569;
 }
 
 #process-add-modal .process-modal-footer .btn-primary,
-#all-process-add-modal .process-modal-footer .btn-primary {
+#all-process-add-modal .process-modal-footer .btn-primary,
+#all-process-edit-modal .process-modal-footer .btn-primary {
     background: #3b82f6;
     border: 1px solid #3b82f6;
     color: #ffffff;
 }
 
 #process-add-modal .process-modal-footer .btn-primary:hover,
-#all-process-add-modal .process-modal-footer .btn-primary:hover {
+#all-process-add-modal .process-modal-footer .btn-primary:hover,
+#all-process-edit-modal .process-modal-footer .btn-primary:hover {
     background: #2563eb;
     border-color: #2563eb;
 }
@@ -482,11 +537,14 @@
    ========================================================================== */
 
 #all-process-add-modal .sa-step2-fields,
-#all-process-add-modal .sa-step3-fields {
+#all-process-add-modal .sa-step3-fields,
+#all-process-edit-modal .sa-step2-fields,
+#all-process-edit-modal .sa-step3-fields {
     margin-top: 8px;
 }
 
-#all-process-add-modal .all-stage-tag {
+#all-process-add-modal .all-stage-tag,
+#all-process-edit-modal .all-stage-tag {
     display: inline-block;
     background: #eff6ff;
     color: #1d4ed8;

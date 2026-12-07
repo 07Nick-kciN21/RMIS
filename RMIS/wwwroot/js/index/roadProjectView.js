@@ -3,6 +3,7 @@ import ProcessBox from './processBox.js';
 import { Map } from './map.js';
 import RoadProjectEdit from './roadProjectEdit.js';
 import { showLoading, hideLoading } from '../loading.js';
+import { resolveRangeRoles } from './rangeRoles.js';
 
 /**
  * 道路專案檢視模組
@@ -484,48 +485,23 @@ const RoadProjectView = {
                 coords.forEach(c => allCoords.push(c));
             }
 
-            // 起點標記
-            if (rangePoints.length >= 1) {
-                const sp = rangePoints[0];
-                self.createMarker([sp.latitude, sp.longitude], 'range-marker-start', `
+            // 範圍點標記：起訖點依資料庫記錄的 startIndex / endIndex（舊資料為第一點 / 最後一點）
+            const roles = resolveRangeRoles(rangePoints.length, data.startIndex, data.endIndex);
+            let middleNo = 0;
+            rangePoints.forEach(function(p, i) {
+                const style = roles[i] === 'start' ? { cls: 'range-marker-start', color: '#22c55e', title: '起點' }
+                    : roles[i] === 'end' ? { cls: 'range-marker-end', color: '#ef4444', title: '終點' }
+                    : { cls: 'range-marker-middle', color: '#3b82f6', title: `範圍點 ${++middleNo}` };
+                self.createMarker([p.latitude, p.longitude], style.cls, `
                     <div style="min-width:120px;">
-                        <div style="font-weight:bold;color:#22c55e;margin-bottom:4px;">起點</div>
+                        <div style="font-weight:bold;color:${style.color};margin-bottom:4px;">${style.title}</div>
                         <div style="font-size:12px;color:#666;">
-                            <div>緯度：${sp.latitude.toFixed(6)}</div>
-                            <div>經度：${sp.longitude.toFixed(6)}</div>
+                            <div>緯度：${p.latitude.toFixed(6)}</div>
+                            <div>經度：${p.longitude.toFixed(6)}</div>
                         </div>
                     </div>
                 `).addTo(self.projectLayer);
-            }
-
-            // 終點標記
-            if (rangePoints.length >= 2) {
-                const ep = rangePoints[rangePoints.length - 1];
-                self.createMarker([ep.latitude, ep.longitude], 'range-marker-end', `
-                    <div style="min-width:120px;">
-                        <div style="font-weight:bold;color:#ef4444;margin-bottom:4px;">終點</div>
-                        <div style="font-size:12px;color:#666;">
-                            <div>緯度：${ep.latitude.toFixed(6)}</div>
-                            <div>經度：${ep.longitude.toFixed(6)}</div>
-                        </div>
-                    </div>
-                `).addTo(self.projectLayer);
-            }
-
-            // 中間範圍點標記
-            if (rangePoints.length > 2) {
-                rangePoints.slice(1, -1).forEach(function(p, idx) {
-                    self.createMarker([p.latitude, p.longitude], 'range-marker-middle', `
-                        <div style="min-width:120px;">
-                            <div style="font-weight:bold;color:#3b82f6;margin-bottom:4px;">範圍點 ${idx + 1}</div>
-                            <div style="font-size:12px;color:#666;">
-                                <div>緯度：${p.latitude.toFixed(6)}</div>
-                                <div>經度：${p.longitude.toFixed(6)}</div>
-                            </div>
-                        </div>
-                    `).addTo(self.projectLayer);
-                });
-            }
+            });
 
             // 街景照片標記
             photoPoints.forEach(function(p, index) {

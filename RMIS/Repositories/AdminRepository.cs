@@ -1291,7 +1291,9 @@ namespace RMIS.Repositories
             var result = new PointsByProjectId
             {
                 rangePoints = rangePoints,
-                photoPoints = photoPoints
+                photoPoints = photoPoints,
+                startIndex = project.StartPointIndex,
+                endIndex = project.EndPointIndex
             };
             return result;
         }
@@ -1309,6 +1311,9 @@ namespace RMIS.Repositories
                 if (adminDistId == null)
                     throw new InvalidOperationException($"找不到行政區「{roadProjectInput.AdminDistrict}」，請確認行政區名稱");
                 var startEndLocation = roadProjectInput.StartPoint + "至" + roadProjectInput.EndPoint;
+                var (startPointIndex, endPointIndex) = RangePointIndex.Normalize(
+                    roadProjectInput.StartPointIndex, roadProjectInput.EndPointIndex,
+                    roadProjectInput.ExpansionRange?.Count ?? 0);
 
                 // 產生 ProjectId（時間戳），若已存在（如匯入的同編號專案）則重新取時間戳直到可用
                 var now = DateTime.Now;
@@ -1353,7 +1358,9 @@ namespace RMIS.Repositories
                     ReviewResult = roadProjectInput.ReviewResult ?? "",
                     CreateTime = now,
                     CreatedByUserId = currentUserId,
-                    CoordinateChecked = true
+                    CoordinateChecked = true,
+                    StartPointIndex = startPointIndex,
+                    EndPointIndex = endPointIndex
                 };
 
                 var expansionLayerId = await _mapDBContext.Layers.Where(l => l.Name == "預拓範圍").Select(l => l.Id).FirstOrDefaultAsync();
@@ -2579,7 +2586,7 @@ namespace RMIS.Repositories
             return true;
         }
 
-        public async Task<bool> UpdateProjectPointsAsync(int projectId, List<range> rangePoints, List<photo>? photoPoints)
+        public async Task<bool> UpdateProjectPointsAsync(int projectId, List<range> rangePoints, List<photo>? photoPoints, int? startPointIndex, int? endPointIndex)
         {
             var strategy = _mapDBContext.Database.CreateExecutionStrategy();
             return await strategy.ExecuteAsync(async () =>
@@ -2589,6 +2596,9 @@ namespace RMIS.Repositories
             {
                 var roadProject = await _mapDBContext.RoadProjects.FirstOrDefaultAsync(rp => rp.Id == projectId);
                 if (roadProject == null) return false;
+
+                (roadProject.StartPointIndex, roadProject.EndPointIndex) = RangePointIndex.Normalize(
+                    startPointIndex, endPointIndex, rangePoints?.Count ?? 0);
 
                 // 保留第一個範圍點的 Property（含專案中文欄位 JSON）
                 var existingPropPoint = await _mapDBContext.Points

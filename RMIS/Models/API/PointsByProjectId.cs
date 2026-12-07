@@ -6,6 +6,9 @@ namespace RMIS.Models.API
     {
         public List<rangeCoordinate> rangePoints { get; set; }
         public List<photoCoordinate> photoPoints { get; set; }
+        // 起點 / 終點在 rangePoints 中的索引；皆為 null 時（舊資料）前端沿用第一點 / 最後一點
+        public int? startIndex { get; set; }
+        public int? endIndex { get; set; }
     }
 
     public class rangeCoordinate

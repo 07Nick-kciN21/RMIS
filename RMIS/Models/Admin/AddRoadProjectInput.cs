@@ -78,6 +78,9 @@ namespace RMIS.Models.Admin
         public List<range>? ExpansionRange { get; set; }
         // 街景照片
         public List<photo>? StreetViewPhoto { get; set; }
+        // 起點 / 終點在拓寬範圍中的索引（從 0 開始）
+        public int? StartPointIndex { get; set; }
+        public int? EndPointIndex { get; set; }
     }
     public class range
     {
@@ -136,6 +139,21 @@ namespace RMIS.Models.Admin
             return problems.Count == 0
                 ? null
                 : $"街景照片資料不完整，請補齊或刪除該筆後再送出：{string.Join("；", problems)}";
+        }
+    }
+
+    public static class RangePointIndex
+    {
+        /// <summary>
+        /// 起訖點索引需落在範圍點數量內，且起點與終點不可為同一點；不合法者設為 null
+        /// </summary>
+        public static (int? start, int? end) Normalize(int? start, int? end, int count)
+        {
+            int? Valid(int? i) => i is int v && v >= 0 && v < count ? v : null;
+            var s = Valid(start);
+            var e = Valid(end);
+            if (e == s) e = null;
+            return (s, e);
         }
     }
 

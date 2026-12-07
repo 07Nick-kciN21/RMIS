@@ -711,3 +711,37 @@
     background-color: #eff6ff;
     color: #2563eb;
 }
+
+/* 座標預覽範圍點 popup：設為起點 / 終點 */
+.edit-marker-popup .range-role-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.edit-marker-popup .range-role-actions:empty {
+    display: none;
+}
+
+.edit-marker-popup .edit-btn-set-range-role {
+    flex: 1;
+    padding: 3px 8px;
+    font-size: 12px;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.edit-marker-popup .edit-btn-set-range-role.role-start {
+    background: #22c55e;
+}
+
+.edit-marker-popup .edit-btn-set-range-role.role-end {
+    background: #ef4444;
+}
+
+.edit-marker-popup .edit-btn-set-range-role:hover {
+    opacity: 0.85;
+}

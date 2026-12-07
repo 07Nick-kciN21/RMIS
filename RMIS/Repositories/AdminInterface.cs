@@ -35,7 +35,7 @@ namespace RMIS.Repositories
         Task<PointsByProjectId> GetPointsByProjectIdAsync(int projectId);
         Task<(bool Success, string? ProjectName)> UpdateProjectDataAsync(UpdateProjectInput projectInput);
         Task<Boolean> UpdateProjectPhotoAsync(UpdateProjectPhotoInput projectPhotoInput);
-        Task<bool> UpdateProjectPointsAsync(int projectId, List<range> rangePoints, List<photo>? photoPoints);
+        Task<bool> UpdateProjectPointsAsync(int projectId, List<range> rangePoints, List<photo>? photoPoints, int? startPointIndex, int? endPointIndex);
         Task<bool> ConfirmCoordinateAsync(int projectId);
         Task<string?> GetRoadProjectCreatorIdAsync(int id);
 

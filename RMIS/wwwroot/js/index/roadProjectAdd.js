@@ -3,6 +3,7 @@ import { showLoading, hideLoading } from '../loading.js';
 import { MAX_FILE_MB, MAX_FILE_BYTES, checkUploadSize, readErrorResponse, getErrorMessage } from '../uploadLimit.js';
 import { initPreviewBasemapCtrl } from './previewBasemapCtrl.js';
 import { checkStreetPhotos } from './streetPhotoCheck.js';
+import { getRoleIndexes } from './rangeRoles.js';
 
 /**
  * 道路專案新增模組
@@ -160,6 +161,11 @@ const RoadProjectAdd = {
         // 綁定範圍點刪除按鈕
         $(document).on('click', '.btn-delete-range-point', function() {
             self.deleteRangePoint(parseInt($(this).data('row-index')));
+        });
+
+        // 座標預覽範圍點 popup 中的「設為起點 / 設為終點」
+        $(document).on('click', '.btn-set-range-role', function() {
+            self.setRangeRole(parseInt($(this).data('row-index')), $(this).data('role'));
         });
 
 
@@ -368,6 +374,21 @@ const RoadProjectAdd = {
         } else {
             this.rangePoints.push({ lat: coord.lat, lng: coord.lng, role });
         }
+        this.syncRangeTable();
+    },
+
+    /**
+     * 將指定範圍點設為起點 / 終點（不改變座標與順序）：
+     * 原本的起點（或終點）改回一般範圍點；若該點原為另一角色則兩者互換
+     */
+    setRangeRole: function(index, role) {
+        const target = this.rangePoints[index];
+        if (!target || (role !== 'start' && role !== 'end') || target.role === role) return;
+        const other = role === 'start' ? 'end' : 'start';
+        const current = this.rangePoints.find(p => p.role === role);
+        if (current) current.role = target.role === other ? other : 'middle';
+        target.role = role;
+        if (this.previewMap) this.previewMap.closePopup();
         this.syncRangeTable();
     },
 
@@ -585,7 +606,7 @@ const RoadProjectAdd = {
         });
 
         const marker = L.marker(latlng, { icon: icon, draggable: true });
-        if (popupText) marker.bindPopup(popupText);
+        if (popupText) marker.bindPopup(popupText, { className: 'add-marker-popup' });
         marker.on('dragend', function(e) { onDrag(e.target.getLatLng()); });
         return marker;
     },
@@ -625,8 +646,14 @@ const RoadProjectAdd = {
         this.rangePoints.forEach(function(p, idx) {
             const iconClass = p.role === 'start' ? 'range-marker-start'
                 : p.role === 'end' ? 'range-marker-end' : 'range-marker-middle';
-            const popup = p.role === 'start' ? '起點'
+            const title = p.role === 'start' ? '起點'
                 : p.role === 'end' ? '終點' : `範圍點 ${++middleNo}`;
+            const popup = `
+                <div>${title}</div>
+                <div class="range-role-actions">
+                    ${p.role !== 'start' ? `<button type="button" class="btn-set-range-role role-start" data-row-index="${idx}" data-role="start">設為起點</button>` : ''}
+                    ${p.role !== 'end' ? `<button type="button" class="btn-set-range-role role-end" data-row-index="${idx}" data-role="end">設為終點</button>` : ''}
+                </div>`;
             self.createDraggableMarker(
                 [p.lat, p.lng], iconClass, popup,
                 function(ll) {
@@ -926,6 +953,11 @@ const RoadProjectAdd = {
             formData.append(`ExpansionRange[${index}].Latitude`, item.Latitude);
             formData.append(`ExpansionRange[${index}].Longitude`, item.Longitude);
         });
+
+        // 起訖點在拓寬範圍中的索引（未設定則不送，後端存 null）
+        const roleIdx = getRoleIndexes(self.rangePoints);
+        if (roleIdx.start >= 0) formData.append('StartPointIndex', roleIdx.start);
+        if (roleIdx.end >= 0) formData.append('EndPointIndex', roleIdx.end);
 
         // 加入街景照片資料 (從 DOM 讀取最新的座標值)
         self.photoList.forEach((item, index) => {

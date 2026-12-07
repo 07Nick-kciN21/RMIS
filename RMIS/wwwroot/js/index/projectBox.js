@@ -4,6 +4,7 @@ import RoadProjectAdd from './roadProjectAdd.js';
 import RoadProjectImport from './roadProjectImport.js';
 import { Map } from './map.js';
 import { showLoading, hideLoading } from '../loading.js';
+import { resolveRangeRoles } from './rangeRoles.js';
 
 
 /**
@@ -30,6 +31,9 @@ const ProjectBox = {
 
     // 儲存全域查詢結果
     filterProject: [],
+
+    // 最近一次查詢套用的篩選條件摘要（供匯出 Excel 組檔名使用）
+    lastFilterSummary: '',
 
     // 分頁相關設定
     pageSize: 10,
@@ -192,6 +196,39 @@ const ProjectBox = {
     },
 
     /**
+     * 將查詢表單目前套用的篩選條件組成簡短摘要文字，供匯出檔名使用；無任何條件時回傳空字串
+     */
+    buildFilterSummaryText: function(formData) {
+        const parts = [];
+        if (formData.adminDistrict) parts.push(formData.adminDistrict);
+        if (formData.projectName) parts.push(`專案名稱${formData.projectName}`);
+        if (formData.roadLength) parts.push(`道路長度${formData.roadLength}`);
+        if (formData.currentRoadWidth) parts.push(`現況路寬${formData.currentRoadWidth}`);
+        if (formData.plannedRoadWidth) parts.push(`計畫路寬${formData.plannedRoadWidth}`);
+
+        const budgetLabels = {
+            constructionBudget: '工程經費',
+            landAcquisitionBudget: '用地經費',
+            compensationBudget: '補償經費'
+        };
+        const budgetOptionLabels = { '1': '大於', '2': '小於', '3': '等於' };
+        const budgets = formData.budgets || {};
+        Object.keys(budgetLabels).forEach(key => {
+            const item = budgets[key];
+            if (item && item.value) {
+                const opText = budgetOptionLabels[item.option] || '';
+                parts.push(`${budgetLabels[key]}${opText}${item.value}萬`);
+            }
+        });
+        const range = budgets.totalBudgetRange;
+        if (range && (range.start || range.end)) {
+            parts.push(`總經費${range.start || ''}~${range.end || ''}萬`);
+        }
+
+        return parts.join('_');
+    },
+
+    /**
      * 執行 API 請求 - 使用 Fetch 搭配 JSON 格式（修正為與 panel 一致的格式）
      */
     fetchData: function() {
@@ -229,6 +266,9 @@ const ProjectBox = {
         };
 
         console.log('發送請求資料:', formData);
+
+        // 記錄本次查詢套用的篩選條件摘要，供匯出 Excel 時組檔名使用
+        self.lastFilterSummary = self.buildFilterSummaryText(formData);
 
         // 清空列表並顯示讀取中
         $('#projectTbody').html('<tr><td colspan="6">資料讀取中...</td></tr>');
@@ -566,51 +606,25 @@ const ProjectBox = {
                 } catch(e) {}
             }
 
-            // ── 起點標記（綠色）──
-            if (rangePoints.length >= 1) {
-                const sp = rangePoints[0];
-                self.createLocateMarker([sp.latitude, sp.longitude], 'range-marker-start', `
+            // ── 範圍點標記：起點綠色、終點紅色、其餘藍色 ──
+            // 起訖點依資料庫記錄的 startIndex / endIndex（舊資料為第一點 / 最後一點）
+            const roles = resolveRangeRoles(rangePoints.length, data['points']['startIndex'], data['points']['endIndex']);
+            let middleNo = 0;
+            rangePoints.forEach(function(p, i) {
+                const style = roles[i] === 'start' ? { cls: 'range-marker-start', color: '#22c55e', title: '起點' }
+                    : roles[i] === 'end' ? { cls: 'range-marker-end', color: '#ef4444', title: '終點' }
+                    : { cls: 'range-marker-middle', color: '#3b82f6', title: `範圍點 ${++middleNo}` };
+                self.createLocateMarker([p.latitude, p.longitude], style.cls, `
                     <div style="min-width:120px;">
-                        <div style="font-weight:bold;color:#22c55e;margin-bottom:4px;">起點</div>
+                        <div style="font-weight:bold;color:${style.color};margin-bottom:4px;">${style.title}</div>
                         ${roadName ? `<div style="font-size:12px;margin-bottom:4px;">${roadName}</div>` : ''}
                         <div style="font-size:12px;color:#666;">
-                            <div>緯度：${sp.latitude.toFixed(6)}</div>
-                            <div>經度：${sp.longitude.toFixed(6)}</div>
+                            <div>緯度：${p.latitude.toFixed(6)}</div>
+                            <div>經度：${p.longitude.toFixed(6)}</div>
                         </div>
                     </div>
                 `).addTo(self.projectLayer);
-            }
-
-            // ── 終點標記（紅色）──
-            if (rangePoints.length >= 2) {
-                const ep = rangePoints[rangePoints.length - 1];
-                self.createLocateMarker([ep.latitude, ep.longitude], 'range-marker-end', `
-                    <div style="min-width:120px;">
-                        <div style="font-weight:bold;color:#ef4444;margin-bottom:4px;">終點</div>
-                        ${roadName ? `<div style="font-size:12px;margin-bottom:4px;">${roadName}</div>` : ''}
-                        <div style="font-size:12px;color:#666;">
-                            <div>緯度：${ep.latitude.toFixed(6)}</div>
-                            <div>經度：${ep.longitude.toFixed(6)}</div>
-                        </div>
-                    </div>
-                `).addTo(self.projectLayer);
-            }
-
-            // ── 中間範圍點標記（藍色）──
-            if (rangePoints.length > 2) {
-                rangePoints.slice(1, -1).forEach(function(p, idx) {
-                    self.createLocateMarker([p.latitude, p.longitude], 'range-marker-middle', `
-                        <div style="min-width:120px;">
-                            <div style="font-weight:bold;color:#3b82f6;margin-bottom:4px;">範圍點 ${idx + 1}</div>
-                            ${roadName ? `<div style="font-size:12px;margin-bottom:4px;">${roadName}</div>` : ''}
-                            <div style="font-size:12px;color:#666;">
-                                <div>緯度：${p.latitude.toFixed(6)}</div>
-                                <div>經度：${p.longitude.toFixed(6)}</div>
-                            </div>
-                        </div>
-                    `).addTo(self.projectLayer);
-                });
-            }
+            });
 
             // ── 街景照片標記（橘色）──
             photoPoints.forEach(function(point, index) {
@@ -755,16 +769,17 @@ const ProjectBox = {
             const response = await fetch('/api/RoadProject/ExportProjectExcel', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(rows)
+                body: JSON.stringify({ rows, filterSummary: self.lastFilterSummary })
             });
             if (!response.ok) throw new Error('伺服器回傳錯誤');
 
             const blob = await response.blob();
+            const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
+            const fileName = self.getDownloadFileName(response) || `專案列表_${today}.xlsx`;
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
-            a.download = `專案列表_${today}.xlsx`;
+            a.download = fileName;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -795,16 +810,7 @@ const ProjectBox = {
                 return arr.map(i => i.note ? `${i.date}(${i.note})` : i.date).join('、');
             } catch { return json; }
         };
-        const fmtBudget = v => {
-            if (!v) return '';
-            const wan = Math.round(v / 10000);
-            if (wan >= 10000) {
-                const yi = Math.floor(wan / 10000);
-                const remaining = wan % 10000;
-                return remaining > 0 ? `${yi}億${remaining.toLocaleString()}萬元` : `${yi}億元`;
-            }
-            return `${wan.toLocaleString()}萬元`;
-        };
+        const fmtBudget = v => v ? String(v) : '';
 
         const columnGroups = [
             {
@@ -899,11 +905,12 @@ const ProjectBox = {
                 if (!response.ok) throw new Error('伺服器回傳錯誤');
 
                 const blob = await response.blob();
+                const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
+                const fileName = self.getDownloadFileName(response) || `${presetName || '快速套用'}_${today}.xlsx`;
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
-                a.download = `${presetName || '快速套用'}_${today}.xlsx`;
+                a.download = fileName;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
@@ -915,6 +922,19 @@ const ProjectBox = {
                 hideLoading();
             }
         });
+    },
+
+    /**
+     * 從回應的 Content-Disposition 取得後端指定的檔名（優先 filename*=UTF-8''）
+     */
+    getDownloadFileName: function(response) {
+        const cd = response.headers.get('Content-Disposition') || '';
+        const utf8 = cd.match(/filename\*=UTF-8''([^;]+)/i);
+        if (utf8) {
+            try { return decodeURIComponent(utf8[1]); } catch { /* 改用 filename= */ }
+        }
+        const plain = cd.match(/filename="?([^";]+)"?/i);
+        return plain ? plain[1] : null;
     },
 
     _showColumnSelectModal: function(columnGroups, onConfirm) {

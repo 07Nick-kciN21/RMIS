@@ -58,6 +58,44 @@ namespace RMIS.Controllers
         }
 
         /// <summary>
+        /// 透過 LibreOffice headless 將匯出檔案另外轉成 ODF 格式（ods/odt）。
+        /// postProcess：轉檔後的後製（例如校正 ODT 浮水印尺寸）。後製也算轉檔的一部分——
+        /// 轉檔或後製任一失敗（例如伺服器未安裝 LibreOffice）都只記錄一筆失敗日誌並回傳 null，
+        /// 不會產出沒有浮水印的 ODF，也不影響原本格式的匯出。
+        /// </summary>
+        private byte[]? TryConvertToOdf(byte[] sourceBytes, string sourceExtension, string targetExtension, string logOperation,
+            Func<byte[], byte[]>? postProcess = null)
+        {
+            try
+            {
+                var sofficePath = HttpContext.RequestServices.GetRequiredService<IConfiguration>()
+                    .GetValue<string?>("LibreOffice:SofficePath");
+                var odfBytes = OdfConversionHelper.Convert(sourceBytes, sourceExtension, targetExtension, sofficePath);
+                return postProcess == null ? odfBytes : postProcess(odfBytes);
+            }
+            catch (Exception ex)
+            {
+                LogOp(logOperation, false, $"{targetExtension.ToUpper()} 轉檔或浮水印處理失敗，僅匯出 {sourceExtension}：{ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 匯出 Excel 轉成 ODS 後的後製：
+        /// 1. 字型改為標楷體（LibreOffice 匯入 xlsx 時不會套用活頁簿預設字型）
+        /// 2. 再交給 LibreOffice 開檔、存檔一次：列維持「最適列高」，但 xlsx 匯入時記錄的是 Excel 預設列高，
+        ///    要讓 LibreOffice 依標楷體重新計算後寫回檔案，下一步模擬分頁用的列高才會跟實際開檔/列印時一致
+        /// 3. 加上頁面背景浮水印，並把列印範圍擴大到填滿資料所在的最後一頁
+        /// </summary>
+        private byte[] PostProcessExportOds(byte[] odsBytes, string supplementCode)
+        {
+            var sofficePath = HttpContext.RequestServices.GetRequiredService<IConfiguration>()
+                .GetValue<string?>("LibreOffice:SofficePath");
+            var relaid = OdfConversionHelper.Convert(SetOdsFont(odsBytes, "標楷體"), "ods", "ods", sofficePath);
+            return AddOdsPageBackgroundWatermark(relaid, BuildWatermarkImageBytes(supplementCode));
+        }
+
+        /// <summary>
         /// 檢查目前使用者是否為該道路專案的建立者，只有建立者本人可編輯/刪除。
         /// 回傳 null 表示可以繼續執行，否則回傳應直接回應的 IActionResult。
         /// </summary>
@@ -820,7 +858,9 @@ namespace RMIS.Controllers
                 { "png", "image/png" },
                 { "gif", "image/gif" },
                 { "zip", "application/zip" },
-                { "rar", "application/x-rar-compressed" }
+                { "rar", "application/x-rar-compressed" },
+                { "odt", "application/vnd.oasis.opendocument.text" },
+                { "ods", "application/vnd.oasis.opendocument.spreadsheet" }
             };
 
             return contentTypes.TryGetValue(fileType?.ToLower() ?? "", out var type)
@@ -975,7 +1015,7 @@ namespace RMIS.Controllers
                     return BadRequest(new { success = false, message = photoError });
                 }
 
-                var result = await _adminInterface.UpdateProjectPointsAsync(input.ProjectId, input.RangePoints, input.PhotoPoints);
+                var result = await _adminInterface.UpdateProjectPointsAsync(input.ProjectId, input.RangePoints, input.PhotoPoints, input.StartPointIndex, input.EndPointIndex);
                 if (result)
                 {
                     return Ok(new { success = true, message = "座標點已更新" });
@@ -1071,9 +1111,16 @@ namespace RMIS.Controllers
                 BuildSupplementWord(ms, input, image, out var headerCode);
                 var wordBytes = ms.ToArray();
                 var today = DateTime.Now.ToString("yyyyMMdd");
-                var fileName = $"局長補充資料_{input.ProjectName}_{today}.docx";
+                var exportTime = DateTime.Now;
+                var fileName = ExportFileNameHelper.Build("局長補充資料", 1, "docx", exportTime);
+
+                // 另外轉出 ODT（LibreOffice headless），轉檔失敗則記錄並僅保留 docx，不影響本次匯出
+                // 轉檔後把 ODT 浮水印尺寸校正成與 Word 相同（LibreOffice 匯入時會依字型重算高度）
+                var odtBytes = TryConvertToOdf(wordBytes, "docx", "odt", "匯出歷程補充資料", FixOdtWatermarkSize);
 
                 var files = new List<(string FileName, byte[] Content)> { (fileName, wordBytes) };
+                if (odtBytes != null)
+                    files.Add((Path.ChangeExtension(fileName, "odt"), odtBytes));
 
                 // 開瓶計畫附圖一併存為佐證文件
                 if (image != null)
@@ -1101,6 +1148,13 @@ namespace RMIS.Controllers
                 }
 
                 LogOp("匯出歷程補充資料", true, $"專案:{input.ProjectName}，歷程:{processId}, 補充碼:{headerCode}");
+
+                if (odtBytes != null)
+                {
+                    var zipBytes = ExportZipHelper.PackWithOdf(fileName, wordBytes, "odt", odtBytes);
+                    return File(zipBytes, "application/zip",
+                        ExportFileNameHelper.Build("局長補充資料", 1, "zip", exportTime, includeSeconds: true));
+                }
                 return File(wordBytes,
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     fileName);
@@ -1116,8 +1170,9 @@ namespace RMIS.Controllers
         /// 匯出專案列表 Excel（NPOI 產生，第一行為跨欄合併、靠右對齊的匯出時間/匯出人資訊）
         /// </summary>
         [HttpPost("ExportProjectExcel")]
-        public async Task<IActionResult> ExportProjectExcel([FromBody] List<ExportRoadProjectExcelRow> rows)
+        public async Task<IActionResult> ExportProjectExcel([FromBody] ExportProjectExcelInput input)
         {
+            var rows = input?.Rows;
             if (rows == null || rows.Count == 0)
                 return BadRequest(new { success = false, message = "沒有可匯出的資料" });
 
@@ -1140,17 +1195,28 @@ namespace RMIS.Controllers
                     $"{p.PublicLand}筆",
                     $"{p.PrivateLand}筆",
                     $"{p.PublicPrivateLand}筆",
-                    $"{(p.ConstructionBudget ?? 0) / 10000}萬",
-                    $"{(p.LandAcquisitionBudget ?? 0) / 10000}萬",
-                    $"{(p.CompensationBudget ?? 0) / 10000}萬",
-                    $"{(p.TotalBudget ?? 0) / 10000}萬",
+                    $"{p.ConstructionBudget ?? 0}",
+                    $"{p.LandAcquisitionBudget ?? 0}",
+                    $"{p.CompensationBudget ?? 0}",
+                    $"{p.TotalBudget ?? 0}",
                     p.Remarks ?? ""
                 }).ToList();
 
-                var bytes = BuildExportWorkbook(headers, dataRows, exportUser, out var exportTime);
+                var headerCode = $"RP{DateTime.Now:yyyyMMddHHmmss}";
+                var bytes = BuildExportWorkbook(headers, dataRows, exportUser, out var exportTime, headerCode);
 
-                LogOp("匯出專案列表(Excel)", true, $"已匯出 {rows.Count} 筆專案資料");
-                var fileName = $"專案列表_{exportTime:yyyyMMdd}.xlsx";
+                LogOp("匯出專案列表(Excel)", true, $"已匯出 {rows.Count} 筆專案資料，補充碼:{headerCode}");
+                var fileName = ExportFileNameHelper.Build("專案清冊", rows.Count, "xlsx", exportTime, input?.FilterSummary);
+
+                // LibreOffice 轉檔會丟掉 Excel 的頁首圖片浮水印與字型，轉完由 PostProcessExportOds 補回
+                var odsBytes = TryConvertToOdf(bytes, "xlsx", "ods", "匯出專案列表(Excel)",
+                    ods => PostProcessExportOds(ods, headerCode));
+                if (odsBytes != null)
+                {
+                    var zipBytes = ExportZipHelper.PackWithOdf(fileName, bytes, "ods", odsBytes);
+                    return File(zipBytes, "application/zip",
+                        ExportFileNameHelper.Build("專案清冊", rows.Count, "zip", exportTime, input?.FilterSummary, includeSeconds: true));
+                }
                 return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
             }
             catch (Exception ex)
@@ -1182,13 +1248,19 @@ namespace RMIS.Controllers
                 var bytes = BuildExportWorkbook(headers, dataRows, exportUser, out var exportTime, headerCode);
 
                 var fileLabel = string.IsNullOrWhiteSpace(input.FileLabel) ? "匯出資料" : input.FileLabel;
-                var fileName = $"{fileLabel}_{exportTime:yyyyMMdd}.xlsx";
+                var fileName = ExportFileNameHelper.Build(fileLabel, dataRows.Count, "xlsx", exportTime, input.FilterSummary);
 
-                // 為本次匯出涵蓋的每個專案，於其歷程新增一筆「歷程匯出」記錄，並將匯出的 Excel 存為佐證文件供下載
+                // LibreOffice 轉檔會丟掉 Excel 的頁首圖片浮水印與字型，轉完由 PostProcessExportOds 補回
+                var odsBytes = TryConvertToOdf(bytes, "xlsx", "ods", "匯出資料(Excel)",
+                    ods => PostProcessExportOds(ods, headerCode));
+
+                // 為本次匯出涵蓋的每個專案，於其歷程新增一筆「歷程匯出」記錄，並將匯出的 Excel（及 ODS）存為佐證文件供下載
                 if (input.ProjectIds != null && input.ProjectIds.Count > 0)
                 {
                     var uploadUser = User.Identity?.Name ?? exportUser;
                     var files = new List<(string FileName, byte[] Content)> { (fileName, bytes) };
+                    if (odsBytes != null)
+                        files.Add((Path.ChangeExtension(fileName, "ods"), odsBytes));
                     foreach (var projectId in input.ProjectIds.Distinct())
                     {
                         var process = new RoadProjectProcess
@@ -1205,6 +1277,13 @@ namespace RMIS.Controllers
                 }
 
                 LogOp("匯出資料(Excel)", true, $"已匯出 {dataRows.Count} 筆資料，補充碼:{headerCode}");
+
+                if (odsBytes != null)
+                {
+                    var zipBytes = ExportZipHelper.PackWithOdf(fileName, bytes, "ods", odsBytes);
+                    return File(zipBytes, "application/zip",
+                        ExportFileNameHelper.Build(fileLabel, dataRows.Count, "zip", exportTime, input.FilterSummary, includeSeconds: true));
+                }
                 return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
             }
             catch (Exception ex)
@@ -1245,10 +1324,23 @@ namespace RMIS.Controllers
             using var workbook = new XSSFWorkbook();
             var sheet = workbook.CreateSheet("Sheet1");
 
-            // 第一行（鎖定、不可編輯）：跨欄合併，靠右對齊的匯出時間/匯出人
+            // 全部儲存格改用標楷體：所有樣式預設都參照第 0 號字型，直接改它即可（轉出的 ODS 也會沿用）
+            // 必須拿掉 scheme="minor"，否則 Excel/LibreOffice 會改用佈景主題字型而忽略這裡的字型名稱
+            var defaultFont = (XSSFFont)workbook.GetFontAt(0);
+            defaultFont.FontName = "標楷體";
+            defaultFont.SetScheme(NPOI.SS.UserModel.FontScheme.NONE);
+
+            // LibreOffice 轉 ODS 時不會套用活頁簿的第 0 號（預設）字型，但會照實匯入「儲存格樣式上另外指定的字型」，
+            // 所以再建立一個標楷體字型掛到每個樣式上：ODS 的列高才會在轉檔當下就依標楷體量測，
+            // AddOdsPageBackgroundWatermark 依列高模擬分頁時才會跟實際開檔/列印時一致
+            var cellFont = workbook.CreateFont();
+            cellFont.FontName = "標楷體";
+            cellFont.FontHeightInPoints = defaultFont.FontHeightInPoints;
+
+            // 第一行：跨欄合併，靠右對齊的匯出時間/匯出人
             var metaStyle = workbook.CreateCellStyle();
             metaStyle.Alignment = NPOI.SS.UserModel.HorizontalAlignment.Right;
-            metaStyle.IsLocked = true;
+            metaStyle.SetFont(cellFont);
             var metaRow = sheet.CreateRow(0);
             for (int i = 0; i < headers.Length; i++)
                 metaRow.CreateCell(i).CellStyle = metaStyle;
@@ -1256,16 +1348,20 @@ namespace RMIS.Controllers
             if (headers.Length > 1)
                 sheet.AddMergedRegion(new NPOI.SS.Util.CellRangeAddress(0, 0, 0, headers.Length - 1));
 
-            // 第二行起（維持可編輯）：標題與資料
-            var unlockedStyle = workbook.CreateCellStyle();
-            unlockedStyle.IsLocked = false;
+            // 第二行起：標題與資料
+            // 預設自動換行、垂直置中、水平靠左；列高不固定，由 Excel/LibreOffice 依換行後內容自動調整
+            var dataStyle = workbook.CreateCellStyle();
+            dataStyle.SetFont(cellFont);
+            dataStyle.WrapText = true;
+            dataStyle.Alignment = NPOI.SS.UserModel.HorizontalAlignment.Left;
+            dataStyle.VerticalAlignment = NPOI.SS.UserModel.VerticalAlignment.Center;
 
             var headerRow = sheet.CreateRow(1);
             for (int i = 0; i < headers.Length; i++)
             {
                 var cell = headerRow.CreateCell(i);
                 cell.SetCellValue(headers[i]);
-                cell.CellStyle = unlockedStyle;
+                cell.CellStyle = dataStyle;
             }
 
             for (int r = 0; r < dataRows.Count; r++)
@@ -1276,19 +1372,197 @@ namespace RMIS.Controllers
                 {
                     var cell = row.CreateCell(c);
                     cell.SetCellValue(values[c] ?? "");
-                    cell.CellStyle = unlockedStyle;
+                    cell.CellStyle = dataStyle;
                 }
             }
 
             for (int i = 0; i < headers.Length; i++)
                 sheet.SetColumnWidth(i, (Math.Min(columnWidthChars[i], maxWidthChars) + 2) * 256);
 
-            // 啟用工作表保護，鎖定的第一行才會真正生效、無法被編輯（不設密碼，其餘儲存格仍可自由編輯）
-            sheet.ProtectSheet("");
+            // 明確鎖定列印範圍為實際資料範圍：若不設定，Excel/LibreOffice 預設會把整張工作表（含右側、下方大量空白
+            // 的預設欄列）都視為可列印範圍，印出一堆多餘的空白頁
+            workbook.SetPrintArea(0, 0, headers.Length - 1, 0, dataRows.Count + 1);
+
+            // 預設版面：A3 橫向（轉出的 ODS 也會沿用這組頁面設定）
+            sheet.PrintSetup.PaperSize = 8; // ECMA-376 紙張代碼 8 = A3（NPOI 的 PaperSize.A3 列舉值對不上規格，直接寫數值）
+            sheet.PrintSetup.Landscape = true;
+
+            // 浮水印：放進頁首（&G 圖片代碼），讓 Excel 用 A3 列印時每一頁都會自動印出同一張浮水印
+            // 注意：floating picture（workbook.AddPicture + CreatePicture）只會固定貼在某個儲存格範圍，
+            // 列印成多頁時只有那一頁看得到；頁首/頁尾的圖片才是 Excel 唯一會「每頁自動重複」的機制
+            byte[]? watermarkBytes = null;
+            if (!string.IsNullOrEmpty(supplementCode))
+            {
+                watermarkBytes = BuildWatermarkImageBytes(supplementCode);
+                // 注意：這裡不能用 sheet.Header.Center = "&G"——NPOI 會把它寫成 <oddHeader><![CDATA[&C&G]]></oddHeader>，
+                // 這種 CDATA 寫法雖然通過 OOXML 格式驗證，Excel 卻不會真的畫出圖片（實測過，標準 Excel 另存的檔案一律是
+                // &amp; 實體逸出，不是 CDATA）。headerFooter 元素改在 InjectHeaderWatermarkPicture 裡自己插入正確格式。
+            }
 
             using var ms = new MemoryStream();
             workbook.Write(ms, leaveOpen: true);
+            var bytes = ms.ToArray();
+
+            if (watermarkBytes != null)
+                bytes = InjectHeaderWatermarkPicture(bytes, watermarkBytes);
+
+            return bytes;
+        }
+
+        /// <summary>
+        /// 在產生好的 xlsx 裡，用「頁首圖片」(legacyDrawingHF + VML) 的方式嵌入浮水印。
+        /// NPOI 沒有提供頁首/頁尾圖片的高階 API，所以在 Write() 完成後直接對 zip 內的 XML 做後製：
+        /// 寫入圖片到 xl/media、建立 xl/drawings/vmlDrawing1.vml（含對圖片的關聯），
+        /// 連同 headerFooter（&amp;G 圖片代碼）一起插入 xl/worksheets/sheet1.xml，
+        /// 再讓它透過 legacyDrawingHF 參照這個 VML drawing。
+        /// </summary>
+        private static byte[] InjectHeaderWatermarkPicture(byte[] xlsxBytes, byte[] pngBytes, int sheetIndex = 1)
+        {
+            using var ms = new MemoryStream();
+            ms.Write(xlsxBytes, 0, xlsxBytes.Length);
+            ms.Position = 0;
+
+            using (var archive = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Update, true))
+            {
+                string ReadEntryText(string path)
+                {
+                    var entry = archive.GetEntry(path);
+                    using var s = entry!.Open();
+                    using var reader = new StreamReader(s, System.Text.Encoding.UTF8);
+                    return reader.ReadToEnd();
+                }
+
+                void WriteEntryText(string path, string content)
+                {
+                    archive.GetEntry(path)?.Delete();
+                    var entry = archive.CreateEntry(path);
+                    using var s = entry.Open();
+                    using var writer = new StreamWriter(s, new System.Text.UTF8Encoding(false));
+                    writer.Write(content);
+                }
+
+                void WriteEntryBytes(string path, byte[] content)
+                {
+                    archive.GetEntry(path)?.Delete();
+                    var entry = archive.CreateEntry(path);
+                    using var s = entry.Open();
+                    s.Write(content, 0, content.Length);
+                }
+
+                const string mediaPath = "xl/media/watermarkHF1.png";
+                WriteEntryBytes(mediaPath, pngBytes);
+
+                const string contentTypesPath = "[Content_Types].xml";
+                var contentTypes = ReadEntryText(contentTypesPath);
+                if (!contentTypes.Contains("Extension=\"png\""))
+                    contentTypes = contentTypes.Replace("</Types>", "<Default Extension=\"png\" ContentType=\"image/png\"/></Types>");
+                if (!contentTypes.Contains("Extension=\"vml\""))
+                    contentTypes = contentTypes.Replace("</Types>", "<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/></Types>");
+                WriteEntryText(contentTypesPath, contentTypes);
+
+                // VML drawing 本體：_x0000_t75 是 Excel 自己插入頁首/頁尾圖片時固定使用的 shapetype
+                const string vmlPath = "xl/drawings/vmlDrawing1.vml";
+                var vml = @"<xml xmlns:v=""urn:schemas-microsoft-com:vml"" xmlns:o=""urn:schemas-microsoft-com:office:office"" xmlns:x=""urn:schemas-microsoft-com:office:excel"">
+ <o:shapelayout v:ext=""edit""><o:idmap v:ext=""edit"" data=""1""/></o:shapelayout>
+ <v:shapetype id=""_x0000_t75"" coordsize=""21600,21600"" o:spt=""75"" o:preferrelative=""t"" path=""m@4@5l@4@11@9@11@9@5xe"" filled=""f"" stroked=""f"">
+  <v:stroke joinstyle=""miter""/>
+  <v:formulas>
+   <v:f eqn=""if lineDrawn pixelLineWidth 0""/>
+   <v:f eqn=""sum @0 1 0""/>
+   <v:f eqn=""sum 0 0 @1""/>
+   <v:f eqn=""prod @2 1 2""/>
+   <v:f eqn=""prod @3 21600 pixelWidth""/>
+   <v:f eqn=""prod @3 21600 pixelHeight""/>
+   <v:f eqn=""sum @0 0 1""/>
+   <v:f eqn=""prod @6 1 2""/>
+   <v:f eqn=""prod @7 21600 pixelWidth""/>
+   <v:f eqn=""sum @8 21600 0""/>
+   <v:f eqn=""prod @7 21600 pixelHeight""/>
+   <v:f eqn=""sum @10 21600 0""/>
+  </v:formulas>
+  <v:path o:extrusionok=""f"" gradientshapeok=""t"" o:connecttype=""rect""/>
+  <o:lock v:ext=""edit"" aspectratio=""t""/>
+ </v:shapetype>
+ <v:shape id=""CH"" o:spid=""_x0000_s1025"" type=""#_x0000_t75"" style=""position:absolute;margin-left:0;margin-top:0;width:675pt;height:675pt;z-index:1"">
+  <v:imagedata o:relid=""rId1"" o:title=""watermark""/>
+  <o:lock v:ext=""edit"" rotation=""t""/>
+ </v:shape>
+</xml>";
+                WriteEntryText(vmlPath, vml);
+
+                const string vmlRelsPath = "xl/drawings/_rels/vmlDrawing1.vml.rels";
+                var vmlRels = @"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
+<Relationships xmlns=""http://schemas.openxmlformats.org/package/2006/relationships""><Relationship Id=""rId1"" Type=""http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"" Target=""../media/watermarkHF1.png""/></Relationships>";
+                WriteEntryText(vmlRelsPath, vmlRels);
+
+                // sheet1.xml.rels：加一條指向 vmlDrawing1.vml 的關係（檔案可能本來就不存在）
+                var sheetRelsPath = $"xl/worksheets/_rels/sheet{sheetIndex}.xml.rels";
+                var sheetRelsEntry = archive.GetEntry(sheetRelsPath);
+                string newRid;
+                string sheetRels;
+                if (sheetRelsEntry == null)
+                {
+                    newRid = "rId1";
+                    sheetRels = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
+<Relationships xmlns=""http://schemas.openxmlformats.org/package/2006/relationships""><Relationship Id=""{newRid}"" Type=""http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"" Target=""../drawings/vmlDrawing1.vml""/></Relationships>";
+                }
+                else
+                {
+                    sheetRels = ReadEntryText(sheetRelsPath);
+                    var existingIds = System.Text.RegularExpressions.Regex.Matches(sheetRels, "Id=\"rId(\\d+)\"")
+                        .Select(m => int.Parse(m.Groups[1].Value)).ToList();
+                    var nextId = existingIds.Count > 0 ? existingIds.Max() + 1 : 1;
+                    newRid = "rId" + nextId;
+                    sheetRels = sheetRels.Replace("</Relationships>",
+                        $@"<Relationship Id=""{newRid}"" Type=""http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"" Target=""../drawings/vmlDrawing1.vml""/></Relationships>");
+                }
+                WriteEntryText(sheetRelsPath, sheetRels);
+
+                // sheetN.xml：自己插入 <headerFooter>（用 &amp; 實體逸出，不能是 CDATA，見上面的說明），
+                // 緊接著在後面插入 <legacyDrawingHF r:id="..."/>（CT_Worksheet 規定兩者都要接在 pageSetup 之後）
+                var sheetPath = $"xl/worksheets/sheet{sheetIndex}.xml";
+                var sheetXml = ReadEntryText(sheetPath);
+                const string headerFooterTag = "<headerFooter><oddHeader>&amp;C&amp;G</oddHeader></headerFooter>";
+                if (!sheetXml.Contains("<headerFooter"))
+                {
+                    sheetXml = System.Text.RegularExpressions.Regex.Replace(
+                        sheetXml, "(<pageSetup\\b[^>]*/>)", "$1" + headerFooterTag);
+                }
+                var legacyTag = $"<legacyDrawingHF r:id=\"{newRid}\"/>";
+                sheetXml = sheetXml.Contains("</headerFooter>")
+                    ? sheetXml.Replace("</headerFooter>", "</headerFooter>" + legacyTag)
+                    : sheetXml.Replace("</worksheet>", legacyTag + "</worksheet>");
+                WriteEntryText(sheetPath, sheetXml);
+            }
+
             return ms.ToArray();
+        }
+
+        /// <summary>
+        /// 產生浮水印圖片（PNG，含透明背景）：將補充碼以淺灰色、半透明文字繪製一次，呈右上到左下的斜向，供嵌入 Excel 工作表做追蹤辨識用
+        /// </summary>
+        private static byte[] BuildWatermarkImageBytes(string text)
+        {
+            const int width = 900, height = 900;
+
+            using var bmp = new System.Drawing.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = System.Drawing.Graphics.FromImage(bmp);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            // 必須用 AntiAlias（而非預設的 ClearType 類提示），否則半透明筆刷畫出來的文字在透明背景上會被錯誤合成為接近不透明
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+            g.Clear(System.Drawing.Color.Transparent);
+
+            using var font = new System.Drawing.Font("標楷體", 40, System.Drawing.FontStyle.Bold);
+            using var brush = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(50, 128, 128, 128));
+
+            g.TranslateTransform(width / 2f, height / 2f);
+            g.RotateTransform(-30); // 負角度＝逆時針旋轉，文字呈右上到左下的斜線
+            var size = g.MeasureString(text, font);
+            g.DrawString(text, font, brush, -size.Width / 2f, -size.Height / 2f);
+
+            using var imgMs = new MemoryStream();
+            bmp.Save(imgMs, System.Drawing.Imaging.ImageFormat.Png);
+            return imgMs.ToArray();
         }
 
         /// <summary>
@@ -1339,8 +1613,8 @@ namespace RMIS.Controllers
             bool StartsWith(params byte[] sig) => bytes.Length >= sig.Length && bytes.AsSpan(0, sig.Length).SequenceEqual(sig);
 
             if (StartsWith(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) return new(bytes, ImagePartType.Png, "png");
-            if (StartsWith(0xFF, 0xD8, 0xFF))                                return new(bytes, ImagePartType.Jpeg, "jpg");
-            if (StartsWith(0x42, 0x4D))                                      return new(bytes, ImagePartType.Bmp, "bmp"); // BM
+            if (StartsWith(0xFF, 0xD8, 0xFF)) return new(bytes, ImagePartType.Jpeg, "jpg");
+            if (StartsWith(0x42, 0x4D)) return new(bytes, ImagePartType.Bmp, "bmp"); // BM
             return null;
         }
 
@@ -1351,16 +1625,63 @@ namespace RMIS.Controllers
             mainPart.Document = new Document();
             var body = mainPart.Document.AppendChild(new Body());
 
-            // 頁首：隨機碼 RP + 產生時間 (yyyyMMddHHmmss)，供文件追蹤辨識用
+            // 頁首：隨機碼 RP + 產生時間 (yyyyMMddHHmmss) 文字列，另搭配同內容的斜向浮水印顯示於頁面底層，供文件追蹤辨識用
             var headerPart = mainPart.AddNewPart<HeaderPart>();
             headerCode = $"RP{DateTime.Now:yyyyMMddHHmmss}";
-            headerPart.Header = new Header(
-                new Paragraph(
-                    new ParagraphProperties(new Justification { Val = JustificationValues.Right }),
-                    new Run(
-                        new RunProperties(new RunFonts { Ascii = "標楷體", EastAsia = "標楷體", ComplexScript = "標楷體" }),
-                        new Text(headerCode))));
-            headerPart.Header.Save();
+            var watermarkHeaderXml = $@"<?xml version=""1.0"" encoding=""UTF-8"" standalone=""yes""?>
+<w:hdr xmlns:o=""urn:schemas-microsoft-com:office:office"" xmlns:r=""http://schemas.openxmlformats.org/officeDocument/2006/relationships"" xmlns:v=""urn:schemas-microsoft-com:vml"" xmlns:w=""http://schemas.openxmlformats.org/wordprocessingml/2006/main"" xmlns:w10=""urn:schemas-microsoft-com:office:word"">
+  <w:p>
+    <w:pPr><w:jc w:val=""right""/></w:pPr>
+    <w:r>
+      <w:rPr><w:rFonts w:ascii=""標楷體"" w:eastAsia=""標楷體"" w:cs=""標楷體""/></w:rPr>
+      <w:t>{headerCode}</w:t>
+    </w:r>
+  </w:p>
+  <w:p>
+    <w:pPr><w:pStyle w:val=""Header""/></w:pPr>
+    <w:r>
+      <w:rPr><w:noProof/></w:rPr>
+        <w:pict>
+        <v:shapetype id=""_x0000_t136"" coordsize=""21600,21600"" o:spt=""136"" adj=""10800"" path=""m@7,l@8,m@5,21600l@6,21600e"">
+          <v:formulas>
+            <v:f eqn=""sum #0 0 10800""/>
+            <v:f eqn=""prod #0 2 1""/>
+            <v:f eqn=""sum 21600 0 @1""/>
+            <v:f eqn=""sum 0 0 @2""/>
+            <v:f eqn=""sum 21600 0 @3""/>
+            <v:f eqn=""if @0 @3 0""/>
+            <v:f eqn=""if @0 21600 @1""/>
+            <v:f eqn=""if @0 0 @2""/>
+            <v:f eqn=""if @0 @4 21600""/>
+            <v:f eqn=""mid @5 @6""/>
+            <v:f eqn=""mid @8 @5""/>
+            <v:f eqn=""mid @7 @8""/>
+            <v:f eqn=""mid @6 @7""/>
+            <v:f eqn=""sum @6 0 @5""/>
+          </v:formulas>
+          <v:path textpathok=""t"" o:connecttype=""custom"" o:connectlocs=""@9,0;@10,10800;@11,21600;@12,10800"" o:connectangles=""270,180,90,0""/>
+          <v:textpath on=""t"" fitshape=""t""/>
+          <v:handles>
+            <v:h position=""#0,bottomRight"" xrange=""6629,14971""/>
+          </v:handles>
+          <o:lock v:ext=""edit"" text=""t"" shapetype=""t""/>
+        </v:shapetype>
+        <v:shape id=""WatermarkCode"" o:spid=""_x0000_s1026"" type=""#_x0000_t136""
+          style=""position:absolute;margin-left:0;margin-top:0;width:{Pt(WordWatermarkWidthPt)}pt;height:{Pt(WordWatermarkHeightPt)}pt;rotation:315;z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin""
+          o:allowincell=""f"" fillcolor=""silver"" stroked=""f"">
+          <v:fill opacity="".5""/>
+          <v:textpath style=""font-family:'標楷體';font-size:1pt"" string=""{headerCode}""/>
+          <w10:wrap anchorx=""margin"" anchory=""margin""/>
+        </v:shape>
+      </w:pict>
+    </w:r>
+  </w:p>
+</w:hdr>";
+            using (var headerStream = headerPart.GetStream(FileMode.Create, FileAccess.Write))
+            using (var headerWriter = new StreamWriter(headerStream, System.Text.Encoding.UTF8))
+            {
+                headerWriter.Write(watermarkHeaderXml);
+            }
             var headerId = mainPart.GetIdOfPart(headerPart);
 
             // 粗體標楷體 16pt（標題欄位用）
@@ -1611,6 +1932,412 @@ namespace RMIS.Controllers
 
             mainPart.Document.Save();
         }
+
+        // ===== 浮水印尺寸與 ODF 後製 =====
+
+        /// <summary>
+        /// Word 浮水印（VML 文字藝術）的框大小。fitshape 會把文字拉伸填滿整個框，
+        /// 所以高度必須接近 16 字元補充碼的自然比例，否則 Word 會把字拉得又高又瘦。
+        /// 轉成 ODT 時 FixOdtWatermarkSize 會強制套用同一組數值，確保 Word 與 ODT 尺寸一致。
+        /// </summary>
+        private const double WordWatermarkWidthPt = 415.8;
+        private const double WordWatermarkHeightPt = 65.3;
+
+        private static string Pt(double value) => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        private static string Num(double value) => value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// 解析 ODF 長度字串（例如 "2.35cm"、"0.9067in"、"65pt"），換算成英吋
+        /// </summary>
+        private static double ParseOdfLengthInch(string value)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(value.Trim(), @"^(-?[0-9.]+(?:[eE][-+]?\d+)?)\s*(in|cm|mm|pt|pc)?$");
+            if (!m.Success) throw new FormatException($"無法解析長度：{value}");
+            var n = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            return m.Groups[2].Value switch
+            {
+                "cm" => n / 2.54,
+                "mm" => n / 25.4,
+                "pt" => n / 72,
+                "pc" => n / 6,
+                _ => n // in 或未標單位
+            };
+        }
+
+        /// <summary>
+        /// 讀出 ODF 封包（zip）的所有檔案交給 modify 修改，再依 ODF 規定重新打包：
+        /// mimetype 必須是第一個檔案且不壓縮，其餘檔案保持原順序，新增的檔案接在最後
+        /// </summary>
+        private static byte[] RewriteOdfPackage(byte[] odfBytes, Action<Dictionary<string, byte[]>> modify)
+        {
+            var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            var order = new List<string>();
+            using (var inMs = new MemoryStream(odfBytes))
+            using (var zin = new System.IO.Compression.ZipArchive(inMs, System.IO.Compression.ZipArchiveMode.Read))
+            {
+                foreach (var entry in zin.Entries)
+                {
+                    if (entry.FullName.EndsWith("/")) continue; // 目錄項目不需保留
+                    using var s = entry.Open();
+                    using var buffer = new MemoryStream();
+                    s.CopyTo(buffer);
+                    entries[entry.FullName] = buffer.ToArray();
+                    order.Add(entry.FullName);
+                }
+            }
+
+            modify(entries);
+
+            using var outMs = new MemoryStream();
+            using (var zout = new System.IO.Compression.ZipArchive(outMs, System.IO.Compression.ZipArchiveMode.Create, true))
+            {
+                void Write(string name, System.IO.Compression.CompressionLevel level)
+                {
+                    var entry = zout.CreateEntry(name, level);
+                    using var s = entry.Open();
+                    var data = entries[name];
+                    s.Write(data, 0, data.Length);
+                }
+
+                if (entries.ContainsKey("mimetype"))
+                    Write("mimetype", System.IO.Compression.CompressionLevel.NoCompression);
+                foreach (var name in order.Where(entries.ContainsKey).Concat(entries.Keys.Except(order)))
+                {
+                    if (name != "mimetype")
+                        Write(name, System.IO.Compression.CompressionLevel.Optimal);
+                }
+            }
+            return outMs.ToArray();
+        }
+
+        /// <summary>
+        /// 把轉檔後 ODT 裡的浮水印（draw:custom-shape，名稱 WatermarkCode）尺寸強制設回與 Word 相同的
+        /// WordWatermarkWidthPt × WordWatermarkHeightPt。
+        /// LibreOffice 匯入 docx 時會忽略 VML 的高度、改依字型比例重算（且隨伺服器上的字型而變），
+        /// 所以不能只靠 Word 端的設定。旋轉後的中心點維持 LibreOffice 原本算出的位置，只改大小。
+        /// 找不到浮水印時丟出例外，讓 TryConvertToOdf 放棄輸出 ODT。
+        /// </summary>
+        private static byte[] FixOdtWatermarkSize(byte[] odtBytes) => RewriteOdfPackage(odtBytes, entries =>
+        {
+            const string shapeName = "draw:name=\"WatermarkCode\"";
+            var path = new[] { "styles.xml", "content.xml" }
+                .FirstOrDefault(p => entries.ContainsKey(p) && System.Text.Encoding.UTF8.GetString(entries[p]).Contains(shapeName))
+                ?? throw new InvalidOperationException("ODT 內找不到浮水印圖形（WatermarkCode）");
+
+            var xml = System.Text.Encoding.UTF8.GetString(entries[path]);
+            var tagMatch = System.Text.RegularExpressions.Regex.Match(xml, "<draw:custom-shape\\b[^>]*" + shapeName + "[^>]*>");
+            if (!tagMatch.Success)
+                throw new InvalidOperationException("ODT 浮水印不是預期的文字藝術圖形");
+
+            static string? Attr(string tag, string name)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(tag, "\\s" + name + "=\"([^\"]*)\"");
+                return m.Success ? m.Groups[1].Value : null;
+            }
+
+            var tag = tagMatch.Value;
+            var w0 = ParseOdfLengthInch(Attr(tag, "svg:width") ?? throw new InvalidOperationException("浮水印缺少 svg:width"));
+            var h0 = ParseOdfLengthInch(Attr(tag, "svg:height") ?? throw new InvalidOperationException("浮水印缺少 svg:height"));
+            var w = WordWatermarkWidthPt / 72;
+            var h = WordWatermarkHeightPt / 72;
+
+            var newTag = System.Text.RegularExpressions.Regex.Replace(tag, "\\ssvg:width=\"[^\"]*\"", $" svg:width=\"{Num(w)}in\"");
+            newTag = System.Text.RegularExpressions.Regex.Replace(newTag, "\\ssvg:height=\"[^\"]*\"", $" svg:height=\"{Num(h)}in\"");
+
+            // draw:transform="rotate (θ) translate (x y)"：圖形先繞原點逆時針轉 θ 再平移。
+            // 由舊尺寸算出旋轉後的中心點，再反推新尺寸要用的平移量，讓中心點不變
+            var tf = System.Text.RegularExpressions.Regex.Match(newTag,
+                "draw:transform=\"rotate \\((-?[0-9.eE+-]+)\\) translate \\((-?[0-9.eE+-]+[a-z]*) (-?[0-9.eE+-]+[a-z]*)\\)\"");
+            if (tf.Success)
+            {
+                var a = double.Parse(tf.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                var tx = ParseOdfLengthInch(tf.Groups[2].Value);
+                var ty = ParseOdfLengthInch(tf.Groups[3].Value);
+                double cos = Math.Cos(a), sin = Math.Sin(a);
+                var cx = w0 / 2 * cos + h0 / 2 * sin + tx;
+                var cy = -w0 / 2 * sin + h0 / 2 * cos + ty;
+                var ntx = cx - (w / 2 * cos + h / 2 * sin);
+                var nty = cy - (-w / 2 * sin + h / 2 * cos);
+                newTag = newTag.Replace(tf.Value,
+                    $"draw:transform=\"rotate ({tf.Groups[1].Value}) translate ({Num(ntx)}in {Num(nty)}in)\"");
+            }
+            xml = xml.Replace(tag, newTag);
+
+            // 圖形樣式裡的最小寬高也要一起改，避免比新尺寸大而把框撐開
+            var styleName = Attr(tag, "draw:style-name");
+            if (styleName != null)
+            {
+                var styleMatch = System.Text.RegularExpressions.Regex.Match(xml,
+                    "<style:style style:name=\"" + System.Text.RegularExpressions.Regex.Escape(styleName) + "\"[^>]*>.*?</style:style>",
+                    System.Text.RegularExpressions.RegexOptions.Singleline);
+                if (styleMatch.Success)
+                {
+                    var style = System.Text.RegularExpressions.Regex.Replace(styleMatch.Value, "fo:min-width=\"[^\"]*\"", $"fo:min-width=\"{Num(w)}in\"");
+                    style = System.Text.RegularExpressions.Regex.Replace(style, "fo:min-height=\"[^\"]*\"", $"fo:min-height=\"{Num(h)}in\"");
+                    xml = xml.Replace(styleMatch.Value, style);
+                }
+            }
+
+            entries[path] = new System.Text.UTF8Encoding(false).GetBytes(xml);
+        });
+
+        /// <summary>
+        /// 將轉檔後 ODS 的儲存格字型（西文、亞洲、複雜文字三種）統一改成指定字型。
+        /// LibreOffice 匯入 NPOI 產生的 xlsx 時不會套用活頁簿的預設字型，一律改用自己的預設字型
+        /// （Liberation Sans / Noto Sans TC），所以要在轉檔後直接改 ODS 的預設儲存格樣式。
+        /// </summary>
+        private static byte[] SetOdsFont(byte[] odsBytes, string fontName) => RewriteOdfPackage(odsBytes, entries =>
+        {
+            System.Xml.Linq.XNamespace office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+            System.Xml.Linq.XNamespace style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+            System.Xml.Linq.XNamespace svg = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
+            var fontAttrs = new[] { style + "font-name", style + "font-name-asian", style + "font-name-complex" };
+
+            foreach (var part in new[] { "styles.xml", "content.xml" })
+            {
+                if (!entries.TryGetValue(part, out var bytes)) continue;
+                System.Xml.Linq.XDocument doc;
+                using (var s = new MemoryStream(bytes))
+                    doc = System.Xml.Linq.XDocument.Load(s, System.Xml.Linq.LoadOptions.PreserveWhitespace);
+                var root = doc.Root ?? throw new InvalidOperationException($"ODS {part} 格式錯誤");
+
+                // 字型宣告：style:font-name 參照的名稱必須在同一個檔案的 font-face-decls 裡宣告
+                var decls = root.Element(office + "font-face-decls");
+                if (decls == null)
+                {
+                    decls = new System.Xml.Linq.XElement(office + "font-face-decls");
+                    var after = root.Element(office + "scripts");
+                    if (after != null) after.AddAfterSelf(decls); else root.AddFirst(decls);
+                }
+                if (!decls.Elements(style + "font-face").Any(e => (string?)e.Attribute(style + "name") == fontName))
+                    decls.Add(new System.Xml.Linq.XElement(style + "font-face",
+                        new System.Xml.Linq.XAttribute(style + "name", fontName),
+                        new System.Xml.Linq.XAttribute(svg + "font-family", fontName)));
+
+                // 已指定字型的文字屬性全部改掉
+                foreach (var props in root.Descendants(style + "text-properties"))
+                    foreach (var attr in fontAttrs)
+                        if (props.Attribute(attr) != null) props.SetAttributeValue(attr, fontName);
+
+                // 預設儲存格樣式：三種文字一律指定
+                if (part == "styles.xml")
+                {
+                    var defaultCell = root.Descendants(style + "default-style")
+                        .FirstOrDefault(e => (string?)e.Attribute(style + "family") == "table-cell")
+                        ?? throw new InvalidOperationException("ODS 內找不到預設儲存格樣式");
+                    var props = defaultCell.Element(style + "text-properties");
+                    if (props == null)
+                    {
+                        props = new System.Xml.Linq.XElement(style + "text-properties");
+                        defaultCell.Add(props);
+                    }
+                    foreach (var attr in fontAttrs)
+                        props.SetAttributeValue(attr, fontName);
+                }
+
+                using var ms = new MemoryStream();
+                var settings = new System.Xml.XmlWriterSettings { Encoding = new System.Text.UTF8Encoding(false), Indent = false };
+                using (var writer = System.Xml.XmlWriter.Create(ms, settings))
+                    doc.Save(writer);
+                entries[part] = ms.ToArray();
+            }
+        });
+
+        /// <summary>
+        /// 在轉檔後的 ODS 補上浮水印（LibreOffice 轉檔會丟掉 Excel 的頁首圖片）。
+        /// 做法與手動「格式 > 頁面樣式 > 背景 > 圖片」相同：把浮水印設為工作表所用頁面樣式的背景圖（置中、不重複），
+        /// 每一張列印頁都會自動帶出同一張圖，不必猜每頁的位置。
+        /// 但 Calc 只會在列印範圍實際涵蓋到的區域畫出頁面背景，最後一欄/列所在的頁面若沒被填滿，浮水印會被裁掉，
+        /// 所以另外依頁面可列印寬高模擬 Calc 的分頁，把列印範圍往右、往下擴大到「資料所在最後一頁」的頁緣為止
+        /// （等同手動在分頁預覽把空白填滿整頁）。
+        /// 另外 Calc 的背景圖是對齊「該頁印出的儲存格範圍」置中而非紙張，所以同時把表格設為在頁面上水平、垂直置中，
+        /// 浮水印才會在每一頁都落在頁面正中央。
+        /// 找不到工作表或頁面樣式時丟出例外，讓 TryConvertToOdf 放棄輸出 ODS。
+        /// </summary>
+        private static byte[] AddOdsPageBackgroundWatermark(byte[] odsBytes, byte[] pngBytes) => RewriteOdfPackage(odsBytes, entries =>
+        {
+            System.Xml.Linq.XNamespace office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+            System.Xml.Linq.XNamespace style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+            System.Xml.Linq.XNamespace table = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+            System.Xml.Linq.XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+            System.Xml.Linq.XNamespace fo = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+            System.Xml.Linq.XNamespace xlink = "http://www.w3.org/1999/xlink";
+            const string picturePath = "Pictures/watermark.png";
+            const double defaultRowHeightCm = 0.452, defaultColumnWidthCm = 2.258;
+
+            static System.Xml.Linq.XDocument LoadXml(Dictionary<string, byte[]> e, string name)
+            {
+                if (!e.TryGetValue(name, out var bytes))
+                    throw new InvalidOperationException($"ODS 內找不到 {name}");
+                using var s = new MemoryStream(bytes);
+                return System.Xml.Linq.XDocument.Load(s, System.Xml.Linq.LoadOptions.PreserveWhitespace);
+            }
+
+            static byte[] SaveXml(System.Xml.Linq.XDocument doc)
+            {
+                using var ms = new MemoryStream();
+                var settings = new System.Xml.XmlWriterSettings { Encoding = new System.Text.UTF8Encoding(false), Indent = false };
+                using (var writer = System.Xml.XmlWriter.Create(ms, settings))
+                    doc.Save(writer);
+                return ms.ToArray();
+            }
+
+            static double Cm(string? value, double fallback) =>
+                string.IsNullOrEmpty(value) ? fallback : ParseOdfLengthInch(value) * 2.54;
+
+            static int Repeat(System.Xml.Linq.XElement e, System.Xml.Linq.XName name) =>
+                int.TryParse((string?)e.Attribute(name), out var n) && n > 0 ? n : 1;
+
+            static string ColumnName(int n) // 1 → A, 27 → AA
+            {
+                var s = "";
+                for (; n > 0; n = (n - 1) / 26) s = (char)('A' + (n - 1) % 26) + s;
+                return s;
+            }
+
+            var content = LoadXml(entries, "content.xml");
+            var styles = LoadXml(entries, "styles.xml");
+
+            System.Xml.Linq.XElement? FindStyle(System.Xml.Linq.XDocument doc, string? name, string family) => name == null ? null :
+                doc.Descendants(style + "style").FirstOrDefault(e =>
+                    (string?)e.Attribute(style + "name") == name && (string?)e.Attribute(style + "family") == family);
+
+            var sheet = content.Descendants(table + "table").FirstOrDefault()
+                ?? throw new InvalidOperationException("ODS 內找不到工作表");
+            var sheetName = (string?)sheet.Attribute(table + "name") ?? "Sheet1";
+
+            // ---- 工作表 → 頁面樣式（master-page）→ 頁面版面（page-layout） ----
+            var masterPageName = (string?)FindStyle(content, (string?)sheet.Attribute(table + "style-name"), "table")
+                ?.Attribute(style + "master-page-name") ?? "Default";
+            var masterPage = styles.Descendants(style + "master-page")
+                .FirstOrDefault(e => (string?)e.Attribute(style + "name") == masterPageName)
+                ?? throw new InvalidOperationException($"ODS 內找不到頁面樣式 {masterPageName}");
+            var pageLayoutName = (string?)masterPage.Attribute(style + "page-layout-name");
+            var pageLayout = styles.Descendants(style + "page-layout")
+                .FirstOrDefault(e => (string?)e.Attribute(style + "name") == pageLayoutName)
+                ?? throw new InvalidOperationException($"ODS 內找不到頁面版面 {pageLayoutName}");
+            var pageProps = pageLayout.Element(style + "page-layout-properties");
+            if (pageProps == null)
+            {
+                pageProps = new System.Xml.Linq.XElement(style + "page-layout-properties");
+                pageLayout.AddFirst(pageProps);
+            }
+
+            // ---- 設定頁面背景圖：置中、不重複 ----
+            System.Xml.Linq.Extensions.Remove(pageProps.Elements(style + "background-image"));
+            pageProps.Add(new System.Xml.Linq.XElement(style + "background-image",
+                new System.Xml.Linq.XAttribute(xlink + "href", picturePath),
+                new System.Xml.Linq.XAttribute(xlink + "type", "simple"),
+                new System.Xml.Linq.XAttribute(xlink + "actuate", "onLoad"),
+                new System.Xml.Linq.XAttribute(style + "position", "center center"),
+                new System.Xml.Linq.XAttribute(style + "repeat", "no-repeat")));
+
+            // ---- 每頁的儲存格範圍在頁面上水平、垂直置中 ----
+            // Calc 的「置中」背景圖並不是對齊紙張中央，而是對齊「該頁實際印出的儲存格範圍」的中央。
+            // 每頁欄寬加總通常填不滿可列印寬度（例如 A3 橫向可印 38.4cm，第 1 頁 A~N 欄只有 34.5cm），
+            // 且儲存格預設從左上角開始排，浮水印就會往左/上偏，而且每頁偏移量都不同。
+            // 讓儲存格範圍在頁面上置中（等同「格式 > 頁面樣式 > 頁面 > 表格對齊：水平、垂直」），
+            // 背景圖的中心就會與可列印區域的中心重合，每頁的浮水印都落在同一個位置。
+            pageProps.SetAttributeValue(style + "table-centering", "both");
+
+            // ---- 算出資料實際範圍與每欄寬、每列高 ----
+            var rowHeights = new List<double>();
+            var lastRow = 0;
+            var lastCol = 0;
+            var trailingRowHeight = defaultRowHeightCm;
+            foreach (var row in sheet.Descendants(table + "table-row"))
+            {
+                var height = Cm((string?)FindStyle(content, (string?)row.Attribute(table + "style-name"), "table-row")
+                    ?.Element(style + "table-row-properties")?.Attribute(style + "row-height"), defaultRowHeightCm);
+                var hasContent = false;
+                var col = 0;
+                foreach (var cell in row.Elements().Where(e => e.Name == table + "table-cell" || e.Name == table + "covered-table-cell"))
+                {
+                    col += Repeat(cell, table + "number-columns-repeated");
+                    if (cell.Descendants(text + "p").Any(p => !string.IsNullOrEmpty(p.Value)))
+                    {
+                        hasContent = true;
+                        lastCol = Math.Max(lastCol, col);
+                    }
+                }
+                var repeat = Repeat(row, table + "number-rows-repeated");
+                if (!hasContent)
+                {
+                    repeat = Math.Min(repeat, 2000); // 尾端大量重複的空白列只需取到足夠填滿一頁
+                    trailingRowHeight = height;
+                }
+                for (int i = 0; i < repeat; i++) rowHeights.Add(height);
+                if (hasContent) lastRow = rowHeights.Count;
+            }
+            if (lastRow == 0 || lastCol == 0)
+                throw new InvalidOperationException("ODS 工作表沒有資料，無法設定浮水印列印範圍");
+
+            var colWidths = new List<double>();
+            var trailingColWidth = defaultColumnWidthCm;
+            foreach (var column in sheet.Descendants(table + "table-column"))
+            {
+                var width = Cm((string?)FindStyle(content, (string?)column.Attribute(table + "style-name"), "table-column")
+                    ?.Element(style + "table-column-properties")?.Attribute(style + "column-width"), defaultColumnWidthCm);
+                var repeat = Math.Min(Repeat(column, table + "number-columns-repeated"), 2000);
+                for (int i = 0; i < repeat; i++) colWidths.Add(width);
+                trailingColWidth = width;
+            }
+
+            // ---- 頁面可列印寬高（扣掉邊界與顯示中的頁首/頁尾；LibreOffice 的頁首 min-height 已含與內文的間距） ----
+            double HeaderFooterCm(string kind)
+            {
+                var el = masterPage.Element(style + kind);
+                if (el == null || (string?)el.Attribute(style + "display") == "false") return 0;
+                var props = pageLayout.Element(style + kind + "-style")?.Element(style + "header-footer-properties");
+                return Cm((string?)props?.Attribute(fo + "min-height"), 0);
+            }
+            var scaleText = (string?)pageProps.Attribute(style + "scale-to");
+            var scale = scaleText != null && scaleText.EndsWith("%") &&
+                double.TryParse(scaleText.TrimEnd('%'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pct) && pct > 0
+                ? pct / 100 : 1;
+            var printWidth = (Cm((string?)pageProps.Attribute(fo + "page-width"), 21)
+                - Cm((string?)pageProps.Attribute(fo + "margin-left"), 2) - Cm((string?)pageProps.Attribute(fo + "margin-right"), 2)) / scale;
+            var printHeight = (Cm((string?)pageProps.Attribute(fo + "page-height"), 29.7)
+                - Cm((string?)pageProps.Attribute(fo + "margin-top"), 2) - Cm((string?)pageProps.Attribute(fo + "margin-bottom"), 2)
+                - HeaderFooterCm("header") - HeaderFooterCm("footer")) / scale;
+
+            // ---- 模擬 Calc 分頁：找出資料最後一欄/列所在頁面的最後一欄/列 ----
+            static int FillToPageEnd(List<double> sizes, int lastUsed, double pageSize, double trailingSize)
+            {
+                double SizeAt(int i) => i < sizes.Count ? sizes[i] : trailingSize;
+                var used = 0.0;
+                var i = 0;
+                for (; ; i++)
+                {
+                    var size = SizeAt(i);
+                    if (used > 0 && used + size > pageSize + 1e-6)
+                    {
+                        if (i >= lastUsed) return i; // 第 i 項（0 起算）會換頁，所以最後一項是第 i 項（1 起算）
+                        used = 0;
+                    }
+                    used += size;
+                    if (i > lastUsed + 20000) return lastUsed; // 防呆：尺寸異常時不無限延伸
+                }
+            }
+            var endCol = FillToPageEnd(colWidths, lastCol, printWidth, trailingColWidth);
+            var endRow = FillToPageEnd(rowHeights, lastRow, printHeight, trailingRowHeight);
+
+            var quotedName = System.Text.RegularExpressions.Regex.IsMatch(sheetName, "^[A-Za-z_][A-Za-z0-9_]*$")
+                ? sheetName : "'" + sheetName.Replace("'", "''") + "'";
+            sheet.SetAttributeValue(table + "print-ranges", $"{quotedName}.A1:{quotedName}.{ColumnName(endCol)}{endRow}");
+
+            entries["content.xml"] = SaveXml(content);
+            entries["styles.xml"] = SaveXml(styles);
+            entries[picturePath] = pngBytes;
+
+            var manifest = System.Text.Encoding.UTF8.GetString(entries["META-INF/manifest.xml"]);
+            if (!manifest.Contains($"manifest:full-path=\"{picturePath}\""))
+            {
+                manifest = manifest.Replace("</manifest:manifest>",
+                    $" <manifest:file-entry manifest:full-path=\"{picturePath}\" manifest:media-type=\"image/png\"/>\n</manifest:manifest>");
+                entries["META-INF/manifest.xml"] = new System.Text.UTF8Encoding(false).GetBytes(manifest);
+            }
+        });
 
         private static TableBorders TableBorders() => new(
             new TopBorder { Val = BorderValues.Single, Size = 4, Space = 0, Color = "auto" },

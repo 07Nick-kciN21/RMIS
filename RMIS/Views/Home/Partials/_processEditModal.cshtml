@@ -1,0 +1,331 @@
+@inject Microsoft.Extensions.Configuration.IConfiguration Config
+@{
+    var maxFileMB = Config["UploadLimits:MaxFileMB"] ?? "20";
+}
+<link rel="stylesheet" href="~/css/index/processAddModal.css" />
+
+@* ===== 總階段編輯記錄 Modal（獨立於新增 Modal，僅排版相同） ===== *@
+<div id="all-process-edit-modal" class="process-modal hidden">
+    <div class="process-modal-backdrop"></div>
+    <div class="process-modal-container">
+
+        <div class="process-modal-header">
+            <h3 class="modal-title">
+                <span>編輯歷程記錄</span>
+            </h3>
+            <button type="button" class="btn-modal-close" id="btn-close-process-edit-modal">
+                &times;
+            </button>
+        </div>
+
+        <div class="process-modal-body">
+            <form id="form-stage-edit" class="process-form" data-stage="stage-edit">
+
+                @* 階段選擇 *@
+                <div class="form-section">
+                    <h4 class="section-title">階段與基本資訊</h4>
+
+                    <div class="form-row">
+                        <div class="form-group col-6 field-hide-file-upload">
+                            <label for="pe-district">行政區</label>
+                            <select id="pe-district" name="district" class="form-control">
+                                <option value="">請選擇</option>
+                                <option value="桃園區">桃園區</option>
+                                <option value="中壢區">中壢區</option>
+                                <option value="大溪區">大溪區</option>
+                                <option value="楊梅區">楊梅區</option>
+                                <option value="蘆竹區">蘆竹區</option>
+                                <option value="大園區">大園區</option>
+                                <option value="龜山區">龜山區</option>
+                                <option value="八德區">八德區</option>
+                                <option value="龍潭區">龍潭區</option>
+                                <option value="平鎮區">平鎮區</option>
+                                <option value="新屋區">新屋區</option>
+                                <option value="觀音區">觀音區</option>
+                                <option value="復興區">復興區</option>
+                            </select>
+                        </div>
+                        <div class="form-group col-6">
+                            <label for="pe-record-type">記錄類別 <span class="required">*</span></label>
+                            <select id="pe-record-type" name="record_type" class="form-control" required>
+                                <option value="">請選擇</option>
+                                <option value="重要里程碑">重要里程碑</option>
+                                <option value="會議記錄">會議記錄</option>
+                                <option value="公文核定">公文核定</option>
+                                <option value="進度說明">進度說明</option>
+                                <option value="檔案上傳">檔案上傳</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-record-title">記錄標題 <span class="required">*</span></label>
+                            <input type="text" id="pe-record-title" name="record_title" class="form-control"
+                                   placeholder="請輸入記錄標題" required>
+                        </div>
+                    </div>
+                    <div class="form-row field-hide-file-upload">
+                        <div class="form-group col-12">
+                            <label for="pe-project-name">工程名稱</label>
+                            <input type="text" id="pe-project-name" name="project_name" class="form-control"
+                                   placeholder="請輸入工程名稱" readonly>
+                        </div>
+                    </div>
+                    <div class="form-row field-hide-file-upload">
+                        <div class="form-group col-6">
+                            <label for="pe-execution-unit">執行單位</label>
+                            <input type="text" id="pe-execution-unit" name="execution_unit" class="form-control"
+                                   placeholder="請輸入執行單位">
+                        </div>
+                        <div class="form-group col-6">
+                            <label for="pe-construction-unit">工程單位</label>
+                            <input type="text" id="pe-construction-unit" name="construction_unit" class="form-control"
+                                   placeholder="請輸入工程單位">
+                        </div>
+                    </div>
+                </div>
+
+                @* 用地取得資訊 *@
+                <div class="form-section field-hide-file-upload">
+                    <h4 class="section-title">用地取得資訊</h4>
+                    <div class="form-row">
+                        <div class="form-group col-6">
+                            <label for="pe-category">類別</label>
+                            <select id="pe-category" name="category" class="form-control">
+                                <option value="">請選擇</option>
+                                <option value="意願調查">意願調查</option>
+                                <option value="協議價購">協議價購</option>
+                                <option value="徵收作業">徵收作業</option>
+                                <option value="補償發放">補償發放</option>
+                                <option value="其他">其他</option>
+                            </select>
+                        </div>
+                        <div class="form-group col-6">
+                            <label for="pe-land-budget">用地經費</label>
+                            <input type="text" id="pe-land-budget" class="form-control" readonly placeholder="由專案資訊自動帶入">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6" style="border-right:1px solid #e2e8f0; padding-right:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">公聽會</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-public-hearing-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-public-hearing-list"></div>
+                        </div>
+                        <div class="form-group col-6" style="padding-left:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">徵收市價地評會審查</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-market-price-review-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-market-price-review-list"></div>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6" style="border-right:1px solid #e2e8f0; padding-right:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">協議價購會</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-negotiated-purchase-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-negotiated-purchase-list"></div>
+                        </div>
+                        <div class="form-group col-6" style="padding-left:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">徵收計畫書地政局預審</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-pre-review-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-pre-review-list"></div>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6" style="border-right:1px solid #e2e8f0; padding-right:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">徵收計畫書報部</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-submission-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-submission-list"></div>
+                        </div>
+                        <div class="form-group col-6" style="padding-left:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">徵收核定</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-approval-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-approval-list"></div>
+                        </div>
+                    </div>
+                </div>
+
+                @* 工程資訊 *@
+                <div class="form-section field-hide-file-upload">
+                    <h4 class="section-title">工程資訊</h4>
+                    <div class="form-row">
+                        <div class="form-group col-6">
+                            <label for="pe-construction-budget-ref">工程經費</label>
+                            <input type="text" id="pe-construction-budget-ref" class="form-control" readonly placeholder="由專案資訊自動帶入">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-budget">預算(年度)來源核定經費</label>
+                            <input type="text" id="pe-budget" name="budget_fiscal_year_approved_amount" class="form-control"
+                                   placeholder="例：113年度市預算 / 5,000萬元">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6">
+                            <label for="pe-contract-type">開口合約/專業發包</label>
+                            <select id="pe-contract-type" name="contract_type" class="form-control">
+                                <option value="">請選擇</option>
+                                <option value="開口合約">開口合約</option>
+                                <option value="專業發包">專業發包</option>
+                            </select>
+                        </div>
+                        <div class="form-group col-6">
+                            <label for="pe-period">工期</label>
+                            <input type="text" id="pe-period" name="construction_period" class="form-control"
+                                   placeholder="例：180日曆天">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6">
+                            <label>上網公告預計/實際開工</label>
+                            <div class="input-group">
+                                <select id="pe-announcement-type" name="announcement_commencement_type" class="form-control" style="max-width:80px;">
+                                    <option value="實際">實際</option>
+                                    <option value="預計">預計</option>
+                                </select>
+                                <input type="date" id="pe-announcement-date" name="announcement_commencement_date_value" class="form-control">
+                            </div>
+                        </div>
+                        <div class="form-group col-6">
+                            <label>決標日期預計/實際完工</label>
+                            <div class="input-group">
+                                <select id="pe-award-type" name="award_completion_type" class="form-control" style="max-width:80px;">
+                                    <option value="實際">實際</option>
+                                    <option value="預計">預計</option>
+                                </select>
+                                <input type="date" id="pe-award-date" name="award_completion_date_value" class="form-control">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6" style="border-right:1px solid #e2e8f0; padding-right:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">設計派工</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-design-dispatch-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-design-dispatch-list"></div>
+                        </div>
+                        <div class="form-group col-6" style="padding-left:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">基設核定</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-basic-design-approval-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-basic-design-approval-list"></div>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-6" style="border-right:1px solid #e2e8f0; padding-right:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">細設核定</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-detailed-design-approval-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-detailed-design-approval-list"></div>
+                        </div>
+                        <div class="form-group col-6" style="padding-left:16px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                <label class="mb-0">工程施做</label>
+                                <button type="button" class="btn btn-sm btn-outline-primary btn-add-date-note" data-list="pe-construction-execution-list">
+                                    新增一筆
+                                </button>
+                            </div>
+                            <div id="pe-construction-execution-list"></div>
+                        </div>
+                    </div>
+                </div>
+
+                @* 會議資訊 *@
+                <div class="form-section field-hide-file-upload">
+                    <h4 class="section-title">會議資訊</h4>
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-previous-status">前次會議辦理情形</label>
+                            <textarea id="pe-previous-status" name="previous_meeting_status" class="form-control"
+                                      rows="3" placeholder="請輸入前次會議辦理情形"></textarea>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-previous-resolution">前次會議裁示</label>
+                            <textarea id="pe-previous-resolution" name="previous_meeting_resolution" class="form-control"
+                                      rows="3" placeholder="請輸入前次會議裁示"></textarea>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-current-status">最新辦理情形 <span class="required">*</span></label>
+                            <textarea id="pe-current-status" name="current_status" class="form-control"
+                                      rows="4" placeholder="請輸入最新辦理情形" required></textarea>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-current-resolution">本次會議裁示</label>
+                            <textarea id="pe-current-resolution" name="current_meeting_resolution" class="form-control"
+                                      rows="3" placeholder="請輸入本次會議裁示"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                @* 附件上傳 *@
+                <div class="form-section">
+                    <h4 class="section-title">附件上傳</h4>
+                    <div class="form-row">
+                        <div class="form-group col-12">
+                            <label for="pe-files">佐證文件</label>
+                            <div class="file-upload-area" id="pe-file-upload">
+                                <input type="file" id="pe-files" name="files" multiple class="file-input" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.zip">
+                                <div class="file-upload-hint">
+                                    <p>點擊或拖曳檔案至此處上傳</p>
+                                    <span>支援 PDF、DOC、DOCX、XLS、XLSX、PPT、PPTX、JPG、PNG、ZIP</span>
+                                    <span class="file-upload-limit">單一檔案大小上限 @(maxFileMB) MB</span>
+                                </div>
+                            </div>
+                            <div class="file-list" id="pe-file-list"></div>
+                        </div>
+                    </div>
+                </div>
+
+            </form>
+        </div>
+
+        <div class="process-modal-footer">
+            <button type="button" class="btn btn-outline-secondary" id="btn-cancel-process-edit">
+                取消
+            </button>
+            <button type="button" class="btn btn-primary" id="btn-submit-process-edit">
+                儲存
+            </button>
+        </div>
+
+    </div>
+</div>

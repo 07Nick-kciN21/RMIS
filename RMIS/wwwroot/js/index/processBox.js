@@ -60,7 +60,7 @@ const ProcessBox = {
         });
 
         $(document).on('click', '#btn-detail-edit', function() {
-            if (self.currentDetailRecord) self.openEditDetail(self.currentDetailRecord);
+            if (self.currentDetailRecord) self.openEditModal(self.currentDetailRecord);
         });
 
         $(document).on('click', '#btn-detail-delete', function() {
@@ -326,6 +326,192 @@ const ProcessBox = {
         $('#sa-file-list').empty();
     },
 
+    openEditModal: function(record) {
+        const self = this;
+        const $form = $('#form-stage-edit');
+        $form[0]?.reset();
+        ['pe-public-hearing-list', 'pe-market-price-review-list', 'pe-negotiated-purchase-list',
+         'pe-pre-review-list', 'pe-submission-list', 'pe-approval-list',
+         'pe-design-dispatch-list', 'pe-basic-design-approval-list',
+         'pe-detailed-design-approval-list', 'pe-construction-execution-list'].forEach(id => $(`#${id}`).empty());
+        $('#pe-file-list').empty();
+
+        $('#pe-district').val(record.district || '');
+        $('#pe-record-type').val(record.recordType || '');
+        $('#pe-record-title').val(record.recordTitle || '');
+        $('#pe-project-name').val(record.projectName || '');
+        $('#pe-execution-unit').val(record.executionUnit || '');
+        $('#pe-construction-unit').val(record.constructionUnit || '');
+        $('#pe-category').val(record.category || '');
+        $('#pe-land-budget').val(record.landAcquisitionBudget
+            ? `${Math.round(record.landAcquisitionBudget / 10000).toLocaleString()} 萬元` : '');
+        $('#pe-construction-budget-ref').val(record.constructionBudget
+            ? `${Math.round(record.constructionBudget / 10000).toLocaleString()} 萬元` : '');
+        $('#pe-budget').val(record.budgetFiscalYearApprovedAmount || '');
+        $('#pe-contract-type').val(record.contractType || '');
+        $('#pe-period').val(record.constructionPeriod || '');
+        $('#pe-previous-status').val(record.previousMeetingStatus || '');
+        $('#pe-previous-resolution').val(record.previousMeetingResolution || '');
+        $('#pe-current-status').val(record.currentStatus || '');
+        $('#pe-current-resolution').val(record.currentMeetingResolution || '');
+
+        const fillDateNoteList = (listId, json) => {
+            self.parseDateNoteItems(json).forEach(item => {
+                self.addDateNoteItem(listId);
+                const $last = $(`#${listId} .date-note-item`).last();
+                $last.find('.date-note-date').val(item.date || '');
+                $last.find('.date-note-note').val(item.note || '');
+            });
+        };
+
+        fillDateNoteList('pe-public-hearing-list',             record.publicHearing);
+        fillDateNoteList('pe-market-price-review-list',        record.marketPriceReview);
+        fillDateNoteList('pe-negotiated-purchase-list',        record.negotiatedPurchaseMeeting);
+        fillDateNoteList('pe-pre-review-list',                 record.expropriationPlanPreReview);
+        fillDateNoteList('pe-submission-list',                 record.expropriationPlanSubmission);
+        fillDateNoteList('pe-approval-list',                   record.expropriationApproval);
+        fillDateNoteList('pe-design-dispatch-list',            record.designDispatch);
+        fillDateNoteList('pe-basic-design-approval-list',      record.basicDesignApproval);
+        fillDateNoteList('pe-detailed-design-approval-list',   record.detailedDesignApproval);
+        fillDateNoteList('pe-construction-execution-list',     record.constructionExecution);
+
+        self._editingRecordId = record.id;
+        self.updateEditFormModeForRecordType();
+        $('#all-process-edit-modal').removeClass('hidden');
+    },
+
+    updateEditFormModeForRecordType: function() {
+        const isFileUpload = $('#pe-record-type').val() === '檔案上傳';
+        $('#form-stage-edit').toggleClass('mode-file-upload', isFileUpload);
+        // 隱藏區塊內若有 required 欄位，隱藏時一併解除，避免瀏覽器驗證時嘗試 focus 不可見欄位而噴錯
+        $('#pe-current-status').prop('required', !isFileUpload);
+    },
+
+    closeEditModal: function() {
+        $('#all-process-edit-modal').addClass('hidden');
+        $('#form-stage-edit')[0]?.reset();
+        ['pe-public-hearing-list', 'pe-market-price-review-list', 'pe-negotiated-purchase-list',
+         'pe-pre-review-list', 'pe-submission-list', 'pe-approval-list',
+         'pe-design-dispatch-list', 'pe-basic-design-approval-list',
+         'pe-detailed-design-approval-list', 'pe-construction-execution-list'].forEach(id => $(`#${id}`).empty());
+        $('#pe-file-list').empty();
+        this._editingRecordId = null;
+    },
+
+    submitEditRecord: function() {
+        const self = this;
+        const $form = $('#form-stage-edit');
+
+        if (!$form[0]?.checkValidity()) {
+            $form[0]?.reportValidity();
+            return;
+        }
+
+        if (!self._editingRecordId) {
+            alert('找不到要編輯的記錄');
+            return;
+        }
+
+        const formData = new FormData($form[0]);
+
+        const data = {
+            Id: self._editingRecordId,
+            ProjectId: self.projectId,
+            District: formData.get('district') || null,
+            RecordType: formData.get('record_type'),
+            RecordTitle: formData.get('record_title'),
+            ProjectName: formData.get('project_name') || self.currentProject?.name || null,
+            ExecutionUnit: formData.get('execution_unit') || null,
+            ConstructionUnit: formData.get('construction_unit') || null,
+            Category: formData.get('category') || null,
+            PublicHearing: self.collectDateNoteItems('pe-public-hearing-list'),
+            MarketPriceReview: self.collectDateNoteItems('pe-market-price-review-list'),
+            NegotiatedPurchaseMeeting: self.collectDateNoteItems('pe-negotiated-purchase-list'),
+            ExpropriationPlanPreReview: self.collectDateNoteItems('pe-pre-review-list'),
+            ExpropriationPlanSubmission: self.collectDateNoteItems('pe-submission-list'),
+            ExpropriationApproval: self.collectDateNoteItems('pe-approval-list'),
+            BudgetFiscalYearApprovedAmount: formData.get('budget_fiscal_year_approved_amount') || null,
+            ContractType: formData.get('contract_type') || null,
+            ConstructionPeriod: formData.get('construction_period') || null,
+            AnnouncementCommencementDate: self.formatDateField(
+                formData.get('announcement_commencement_type'),
+                formData.get('announcement_commencement_date_value')
+            ) || null,
+            AwardCompletionDate: self.formatDateField(
+                formData.get('award_completion_type'),
+                formData.get('award_completion_date_value')
+            ) || null,
+            DesignDispatch: self.collectDateNoteItems('pe-design-dispatch-list'),
+            BasicDesignApproval: self.collectDateNoteItems('pe-basic-design-approval-list'),
+            DetailedDesignApproval: self.collectDateNoteItems('pe-detailed-design-approval-list'),
+            ConstructionExecution: self.collectDateNoteItems('pe-construction-execution-list'),
+            PreviousMeetingStatus: formData.get('previous_meeting_status') || null,
+            PreviousMeetingResolution: formData.get('previous_meeting_resolution') || null,
+            CurrentStatus: formData.get('current_status'),
+            CurrentMeetingResolution: formData.get('current_meeting_resolution') || null,
+            LandAcquisitionBudget: self.currentProject?._raw?.landAcquisitionBudget || null,
+            ConstructionBudget: self.currentProject?._raw?.constructionBudget || null,
+            CreatedAt: new Date().toISOString()
+        };
+
+        const fileInput = document.getElementById('pe-files');
+        const filesArray = fileInput?.files ? Array.from(fileInput.files) : [];
+
+        const allowedExt = /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|zip)$/i;
+        const invalidFiles = filesArray.filter(f => !allowedExt.test(f.name)).map(f => f.name);
+        if (invalidFiles.length) {
+            alert(`以下檔案格式不支援：${invalidFiles.join('、')}\n僅支援 PDF、DOC、DOCX、XLS、XLSX、PPT、PPTX、JPG、PNG、ZIP`);
+            return;
+        }
+
+        const sizeError = checkFileSizes(filesArray) || checkUploadSize(filesArray);
+        if (sizeError) {
+            alert(sizeError);
+            return;
+        }
+
+        if (!confirm('確定要儲存修改嗎？')) return;
+
+        // 記錄與附件於後端同一交易儲存：任一步驟失敗即全部回滾，不會留下缺附件的記錄。
+        // 成功才關閉視窗；失敗時保留表單內容與已選檔案，可直接重試。
+        const $submitBtn = $('#btn-submit-process-edit');
+        if ($submitBtn.prop('disabled')) return;
+        $submitBtn.prop('disabled', true);
+        showLoading('更新中...');
+
+        const payload = new FormData();
+        payload.append('record', JSON.stringify(data));
+        filesArray.forEach(file => payload.append('files', file, file.name));
+
+        fetch('/api/RoadProject/SaveProcessRecordWithFiles', {
+            method: 'POST',
+            body: payload
+        })
+        .then(async res => res.ok
+            ? res.json()
+            : { success: false, message: await getErrorMessage(res) })
+        .then(result => {
+            if (!result.success) {
+                alert(`更新失敗：${result.message || '請稍後再試'}`);
+                return;
+            }
+
+            self.closeEditModal();
+            alert('記錄更新成功！');
+            self.allProcessData = null;
+            BoxManager.openRightBoxPage('page-process', '專案歷程');
+            self.fetchAllProcessData(self.projectId);
+        })
+        .catch(err => {
+            console.error('更新失敗:', err);
+            alert('更新記錄失敗，請稍後再試');
+        })
+        .finally(() => {
+            $submitBtn.prop('disabled', false);
+            hideLoading();
+        });
+    },
+
     submitAllProcessRecord: function() {
         const self = this;
         const $form = $('#form-stage-all');
@@ -376,9 +562,6 @@ const ProcessBox = {
             CreatedAt: new Date().toISOString()
         };
 
-        const isEdit = !!self._editingRecordId;
-        if (isEdit) data.Id = self._editingRecordId;
-
         const fileInput = document.getElementById('sa-files');
         const filesArray = fileInput?.files ? Array.from(fileInput.files) : [];
 
@@ -395,14 +578,14 @@ const ProcessBox = {
             return;
         }
 
-        if (!confirm(isEdit ? '確定要儲存修改嗎？' : '確定要新增此記錄嗎？')) return;
+        if (!confirm('確定要新增此記錄嗎？')) return;
 
         // 記錄與附件於後端同一交易儲存：任一步驟失敗即全部回滾，不會留下缺附件的記錄。
         // 成功才關閉視窗；失敗時保留表單內容與已選檔案，可直接重試。
         const $submitBtn = $('#btn-submit-all-process');
         if ($submitBtn.prop('disabled')) return;
         $submitBtn.prop('disabled', true);
-        showLoading(isEdit ? '更新中...' : '新增中...');
+        showLoading('新增中...');
 
         const payload = new FormData();
         payload.append('record', JSON.stringify(data));
@@ -417,20 +600,19 @@ const ProcessBox = {
             : { success: false, message: await getErrorMessage(res) })
         .then(result => {
             if (!result.success) {
-                alert(`${isEdit ? '更新' : '新增'}失敗：${result.message || '請稍後再試'}`);
+                alert(`新增失敗：${result.message || '請稍後再試'}`);
                 return;
             }
 
             self.closeAllProcessAddModal();
-            alert(isEdit ? '記錄更新成功！' : '記錄新增成功！');
-            self._editingRecordId = null;
+            alert('記錄新增成功！');
             self.allProcessData = null;
             BoxManager.openRightBoxPage('page-process', '專案歷程');
             self.fetchAllProcessData(self.projectId);
         })
         .catch(err => {
-            console.error(`${isEdit ? '更新' : '新增'}失敗:`, err);
-            alert(`${isEdit ? '更新' : '新增'}記錄失敗，請稍後再試`);
+            console.error('新增失敗:', err);
+            alert('新增記錄失敗，請稍後再試');
         })
         .finally(() => {
             $submitBtn.prop('disabled', false);
@@ -476,7 +658,7 @@ const ProcessBox = {
     handleFileSelect: function(e, stage) {
         const self = this;
         const files = e.target.files;
-        const stageNum = stage === 'stage-all' ? 'sa' : stage.replace('stage', 's');
+        const stageNum = stage === 'stage-all' ? 'sa' : stage === 'stage-edit' ? 'pe' : stage.replace('stage', 's');
         const $fileList = $(`#${stageNum}-file-list`);
 
         Array.from(files).forEach((file, index) => {
@@ -553,6 +735,22 @@ const ProcessBox = {
             self.addDateNoteItem('public-hearing-list');
         });
 
+        $(document).on('click', '#btn-close-process-edit-modal, #btn-cancel-process-edit', function() {
+            self.closeEditModal();
+        });
+
+        $(document).on('click', '#all-process-edit-modal .process-modal-backdrop', function() {
+            self.closeEditModal();
+        });
+
+        $(document).on('click', '#btn-submit-process-edit', function() {
+            self.submitEditRecord();
+        });
+
+        $(document).on('change', '#pe-record-type', function() {
+            self.updateEditFormModeForRecordType();
+        });
+
         $(document).on('click', '.btn-add-date-note', function() {
             self.addDateNoteItem($(this).data('list'));
         });
@@ -591,6 +789,25 @@ const ProcessBox = {
             $input.trigger('change');
         });
 
+        $(document).on('dragover', '#all-process-edit-modal .file-upload-area', function(e) {
+            e.preventDefault();
+            $(this).addClass('dragover');
+        });
+
+        $(document).on('dragleave', '#all-process-edit-modal .file-upload-area', function(e) {
+            e.preventDefault();
+            $(this).removeClass('dragover');
+        });
+
+        $(document).on('drop', '#all-process-edit-modal .file-upload-area', function(e) {
+            e.preventDefault();
+            $(this).removeClass('dragover');
+            const files = e.originalEvent.dataTransfer.files;
+            const $input = $(this).find('.file-input');
+            $input[0].files = files;
+            $input.trigger('change');
+        });
+
         console.log('Modal 事件初始化完成');
     },
 
@@ -603,61 +820,6 @@ const ProcessBox = {
         $('#btn-detail-edit').toggle(record.recordType !== '局長補充格式' && record.recordType !== '歷程匯出');
         BoxManager.openRightBoxPage('page-process-detail', '記錄詳情');
         if (record.processId) self.fetchDetailFiles(record.processId);
-    },
-
-    openEditDetail: function(record) {
-        const self = this;
-        const $form = $('#form-stage-all');
-        $form[0]?.reset();
-        ['public-hearing-list', 'market-price-review-list', 'negotiated-purchase-list',
-         'pre-review-list', 'submission-list', 'approval-list',
-         'design-dispatch-list', 'basic-design-approval-list',
-         'detailed-design-approval-list', 'construction-execution-list'].forEach(id => $(`#${id}`).empty());
-        $('#sa-file-list').empty();
-
-        $('#sa-district').val(record.district || '');
-        $('#sa-record-type').val(record.recordType || '');
-        $('#sa-record-title').val(record.recordTitle || '');
-        $('#sa-project-name').val(record.projectName || '');
-        $('#sa-execution-unit').val(record.executionUnit || '');
-        $('#sa-construction-unit').val(record.constructionUnit || '');
-        $('#sa-category').val(record.category || '');
-        $('#sa-land-budget').val(record.landAcquisitionBudget
-            ? `${Math.round(record.landAcquisitionBudget / 10000).toLocaleString()} 萬元` : '');
-        $('#sa-construction-budget-ref').val(record.constructionBudget
-            ? `${Math.round(record.constructionBudget / 10000).toLocaleString()} 萬元` : '');
-        $('#sa-budget').val(record.budgetFiscalYearApprovedAmount || '');
-        $('#sa-contract-type').val(record.contractType || '');
-        $('#sa-period').val(record.constructionPeriod || '');
-        $('#sa-market-price-review').val('');
-        $('#sa-previous-status').val(record.previousMeetingStatus || '');
-        $('#sa-previous-resolution').val(record.previousMeetingResolution || '');
-        $('#sa-current-status').val(record.currentStatus || '');
-        $('#sa-current-resolution').val(record.currentMeetingResolution || '');
-
-        const fillDateNoteList = (listId, json) => {
-            self.parseDateNoteItems(json).forEach(item => {
-                self.addDateNoteItem(listId);
-                const $last = $(`#${listId} .date-note-item`).last();
-                $last.find('.date-note-date').val(item.date || '');
-                $last.find('.date-note-note').val(item.note || '');
-            });
-        };
-
-        fillDateNoteList('public-hearing-list',             record.publicHearing);
-        fillDateNoteList('market-price-review-list',        record.marketPriceReview);
-        fillDateNoteList('negotiated-purchase-list',        record.negotiatedPurchaseMeeting);
-        fillDateNoteList('pre-review-list',                 record.expropriationPlanPreReview);
-        fillDateNoteList('submission-list',                 record.expropriationPlanSubmission);
-        fillDateNoteList('approval-list',                   record.expropriationApproval);
-        fillDateNoteList('design-dispatch-list',            record.designDispatch);
-        fillDateNoteList('basic-design-approval-list',      record.basicDesignApproval);
-        fillDateNoteList('detailed-design-approval-list',   record.detailedDesignApproval);
-        fillDateNoteList('construction-execution-list',     record.constructionExecution);
-
-        self._editingRecordId = record.id;
-        self.updateFormModeForRecordType();
-        $('#all-process-add-modal').removeClass('hidden');
     },
 
     confirmDeleteDetail: function(record) {
@@ -953,16 +1115,7 @@ const ProcessBox = {
         const endDate = last.awardCompletionDate || '';
 
         const roadWidth = raw.currentRoadWidth || '';
-        const fmtBudget = v => {
-            if (!v) return '';
-            const wan = Math.round(v / 10000);
-            if (wan >= 10000) {
-                const yi = Math.floor(wan / 10000);
-                const remaining = wan % 10000;
-                return remaining > 0 ? `${yi}億${remaining.toLocaleString()}萬元` : `${yi}億元`;
-            }
-            return `${wan.toLocaleString()}萬元`;
-        };
+        const fmtBudget = v => v ? String(v) : '';
         const constrBudget = fmtBudget(raw.constructionBudget);
         const landBudget   = fmtBudget(raw.landAcquisitionBudget);
         const totalBudget  = fmtBudget(raw.totalBudget);

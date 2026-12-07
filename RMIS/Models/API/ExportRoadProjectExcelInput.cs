@@ -1,5 +1,15 @@
 namespace RMIS.Models.API
 {
+    public class ExportProjectExcelInput
+    {
+        public List<ExportRoadProjectExcelRow> Rows { get; set; } = new();
+
+        /// <summary>
+        /// 前端查詢表單目前套用的篩選條件摘要（例如行政區、專案名稱關鍵字等），用於匯出檔名
+        /// </summary>
+        public string? FilterSummary { get; set; }
+    }
+
     public class ExportRoadProjectExcelRow
     {
         public string? Proposer { get; set; }

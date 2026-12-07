@@ -82,6 +82,16 @@ namespace RMIS.Models.sql
         public bool? CoordinateChecked { get; set; }
 
         /// <summary>
+        /// 起點在拓寬範圍點中的索引（對應 Points.Index，從 0 開始）；null 為未設定
+        /// </summary>
+        public int? StartPointIndex { get; set; }
+
+        /// <summary>
+        /// 終點在拓寬範圍點中的索引（對應 Points.Index，從 0 開始）；null 為未設定
+        /// </summary>
+        public int? EndPointIndex { get; set; }
+
+        /// <summary>
         /// 建立者 (ApplicationUser.Id)，只有建立者本人可編輯/刪除此專案
         /// </summary>
         public string? CreatedByUserId { get; set; }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using RMIS.Data;
+using RMIS.Helpers;
 using System.Linq;
 using RMIS.Models.API;
 using RMIS.Models.sql;
@@ -643,10 +644,37 @@ namespace RMIS.Controllers
                 row++;
             }
 
-            ws.Cells[ws.Dimension?.Address ?? "A1:I1"].AutoFitColumns();
+            var usedRange = ws.Cells[ws.Dimension?.Address ?? "A1:I1"];
+            usedRange.AutoFitColumns();
+            // 預設自動換行、垂直置中、水平靠左
+            usedRange.Style.WrapText = true;
+            usedRange.Style.HorizontalAlignment = OfficeOpenXml.Style.ExcelHorizontalAlignment.Left;
+            usedRange.Style.VerticalAlignment = OfficeOpenXml.Style.ExcelVerticalAlignment.Center;
+
+            // 預設版面：A3 橫向（轉出的 ODS 也會沿用這組頁面設定）
+            ws.PrinterSettings.PaperSize = OfficeOpenXml.ePaperSize.A3;
+            ws.PrinterSettings.Orientation = OfficeOpenXml.eOrientation.Landscape;
 
             var bytes = package.GetAsByteArray();
-            var filename = $"交通事故_{area}_{year}.xlsx";
+            var exportTime = DateTime.Now;
+            var filterSummary = $"{area}_{year}年";
+            var filename = ExportFileNameHelper.Build("交通事故", data.Count, "xlsx", exportTime, filterSummary);
+
+            byte[]? odsBytes = null;
+            try
+            {
+                var sofficePath = HttpContext.RequestServices.GetRequiredService<IConfiguration>()
+                    .GetValue<string?>("LibreOffice:SofficePath");
+                odsBytes = OdfConversionHelper.Convert(bytes, "xlsx", "ods", sofficePath);
+            }
+            catch { /* LibreOffice 轉檔失敗時僅匯出 xlsx，不影響原本功能 */ }
+
+            if (odsBytes != null)
+            {
+                var zipBytes = ExportZipHelper.PackWithOdf(filename, bytes, "ods", odsBytes);
+                return File(zipBytes, "application/zip",
+                    ExportFileNameHelper.Build("交通事故", data.Count, "zip", exportTime, filterSummary, includeSeconds: true));
+            }
             return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename);
         }
 
