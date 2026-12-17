@@ -714,11 +714,10 @@ const RoadProjectEdit = {
         const roadName = $('#edit-location').val() || '';
 
         // ── 範圍點標記（可拖曳）：起點綠色、終點紅色、其餘藍色 ──
-        let middleNo = 0;
         this.rangePoints.forEach(function(p, idx) {
-            const style = p.role === 'start' ? { cls: 'range-marker-start', color: '#22c55e', title: '起點' }
-                : p.role === 'end' ? { cls: 'range-marker-end', color: '#ef4444', title: '終點' }
-                : { cls: 'range-marker-middle', color: '#3b82f6', title: `範圍點 ${++middleNo}` };
+            const style = p.role === 'start' ? { cls: 'range-marker-start', color: '#22c55e', title: `範圍點 ${idx + 1} (起點)` }
+                : p.role === 'end' ? { cls: 'range-marker-end', color: '#ef4444', title: `範圍點 ${idx + 1} (終點)` }
+                : { cls: 'range-marker-middle', color: '#3b82f6', title: `範圍點 ${idx + 1}` };
             const popup = `
                 <div style="min-width:120px;">
                     <div style="font-weight:bold;color:${style.color};margin-bottom:4px;">${style.title}</div>

@@ -642,12 +642,11 @@ const RoadProjectAdd = {
         }
 
         // ── 範圍點標記（可拖曳）：起點綠色、終點紅色、其餘藍色 ──
-        let middleNo = 0;
         this.rangePoints.forEach(function(p, idx) {
             const iconClass = p.role === 'start' ? 'range-marker-start'
                 : p.role === 'end' ? 'range-marker-end' : 'range-marker-middle';
-            const title = p.role === 'start' ? '起點'
-                : p.role === 'end' ? '終點' : `範圍點 ${++middleNo}`;
+            const title = `範圍點 ${idx + 1}` + (p.role === 'start' ? ' (起點)'
+                : p.role === 'end' ? ' (終點)' : '');
             const popup = `
                 <div>${title}</div>
                 <div class="range-role-actions">

@@ -487,11 +487,10 @@ const RoadProjectView = {
 
             // 範圍點標記：起訖點依資料庫記錄的 startIndex / endIndex（舊資料為第一點 / 最後一點）
             const roles = resolveRangeRoles(rangePoints.length, data.startIndex, data.endIndex);
-            let middleNo = 0;
             rangePoints.forEach(function(p, i) {
-                const style = roles[i] === 'start' ? { cls: 'range-marker-start', color: '#22c55e', title: '起點' }
-                    : roles[i] === 'end' ? { cls: 'range-marker-end', color: '#ef4444', title: '終點' }
-                    : { cls: 'range-marker-middle', color: '#3b82f6', title: `範圍點 ${++middleNo}` };
+                const style = roles[i] === 'start' ? { cls: 'range-marker-start', color: '#22c55e', title: `範圍點 ${i + 1} (起點)` }
+                    : roles[i] === 'end' ? { cls: 'range-marker-end', color: '#ef4444', title: `範圍點 ${i + 1} (終點)` }
+                    : { cls: 'range-marker-middle', color: '#3b82f6', title: `範圍點 ${i + 1}` };
                 self.createMarker([p.latitude, p.longitude], style.cls, `
                     <div style="min-width:120px;">
                         <div style="font-weight:bold;color:${style.color};margin-bottom:4px;">${style.title}</div>
