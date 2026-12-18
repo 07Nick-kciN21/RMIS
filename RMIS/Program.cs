@@ -166,6 +166,10 @@ builder.Services.AddTransient<IEmailSender, EmailSender>();
 // 註冊 FilePathSettings
 builder.Services.Configure<RMIS.Models.FilePathSettings>(builder.Configuration.GetSection("FilePaths"));
 
+// 註冊 Google Maps Geocoding（地址 / 路名查詢座標）
+builder.Services.Configure<RMIS.Helpers.GoogleMapsSettings>(builder.Configuration.GetSection("GoogleMaps"));
+builder.Services.AddSingleton<RMIS.Helpers.GoogleGeocodingService>();
+
 var app = builder.Build();
 
 // ✅ 站前有 Cloudflare 代理：信任 X-Forwarded-Proto，讓 Request.IsHttps 能正確反映使用者端的原始連線協定
