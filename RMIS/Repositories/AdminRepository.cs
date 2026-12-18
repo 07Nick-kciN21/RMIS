@@ -36,6 +36,7 @@ namespace RMIS.Repositories
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IWebHostEnvironment _env;
         private readonly IServiceScopeFactory _serviceScopeFactory;
+        private readonly RMIS.Helpers.GoogleGeocodingService _googleGeocoder;
         public AdminRepository(MapDBContext mapDBContext,
                                ILogger<AdminRepository> loger,
                                AuthDbContext authDbContext,
@@ -43,8 +44,10 @@ namespace RMIS.Repositories
                                IOptions<FilePathSettings> filePaths,
                                IHttpClientFactory httpClientFactory,
                                IWebHostEnvironment env,
-                               IServiceScopeFactory serviceScopeFactory)
+                               IServiceScopeFactory serviceScopeFactory,
+                               RMIS.Helpers.GoogleGeocodingService googleGeocoder)
         {
+            _googleGeocoder = googleGeocoder;
             _mapDBContext = mapDBContext;
             _logger = loger;
             _authDbContext = authDbContext;
@@ -1145,6 +1148,13 @@ namespace RMIS.Repositories
             return int.TryParse(value, out var result) ? result : 0;
         }
 
+        // 解析金額（long，避免超過 int 上限約 21.47 億時被當成 0）；允許千分位逗號
+        private static long ParseLong(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return 0;
+            return long.TryParse(value.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var result) ? result : 0;
+        }
+
         // 解析浮點數
         private static float ParseFloat(string value)
         {
@@ -1583,6 +1593,8 @@ namespace RMIS.Repositories
                 int updatedCount = 0;
                 var rows = new List<ExcelRoadProjectRow>();
                 var existingIdSet = new HashSet<string>();
+                // 更新的專案中，Excel 無座標且原本也沒有範圍點、需背景查詢座標者
+                var updatedNeedGeocodeIds = new HashSet<string>();
 
                 // ── 道路專案 Excel ──
                 if (input.ExcelFile != null && input.ExcelFile.Length > 0)
@@ -1682,7 +1694,8 @@ namespace RMIS.Repositories
                         {
                             if (existingIdSet.Contains(row.ProjectId))
                             {
-                                await UpdateRoadProjectFromExcelRow(row, photoDict);
+                                if (await UpdateRoadProjectFromExcelRow(row, photoDict))
+                                    updatedNeedGeocodeIds.Add(row.ProjectId);
                                 updatedCount++;
                             }
                             else
@@ -1702,12 +1715,14 @@ namespace RMIS.Repositories
 
                 await transaction.CommitAsync();
 
-                // commit 後，針對沒有座標的「新增」專案在背景查詢 Nominatim
-                // 更新的專案若原本已有座標（Points 未被清除），不再觸發 geocoding
+                // commit 後，在背景以起訖路名查詢座標（Google Geocoding）：
+                //   新增：Excel 無座標且有起訖路名
+                //   更新：UpdateRoadProjectFromExcelRow 判定原本也沒有範圍點者（已有座標的不再查詢）
                 var rowsToGeocode = rows
-                    .Where(r => !existingIdSet.Contains(r.ProjectId) &&
-                                string.IsNullOrWhiteSpace(r.ExpansionRangeJson) &&
-                                (!string.IsNullOrWhiteSpace(r.StartPoint) || !string.IsNullOrWhiteSpace(r.EndPoint)))
+                    .Where(r => updatedNeedGeocodeIds.Contains(r.ProjectId) ||
+                                (!existingIdSet.Contains(r.ProjectId) &&
+                                 string.IsNullOrWhiteSpace(r.ExpansionRangeJson) &&
+                                 (!string.IsNullOrWhiteSpace(r.StartPoint) || !string.IsNullOrWhiteSpace(r.EndPoint))))
                     .Select(r => (r.ProjectId, r.AdministrativeDistrict, r.StartPoint, r.EndPoint))
                     .ToList();
 
@@ -1866,10 +1881,10 @@ namespace RMIS.Repositories
                         PublicLand = worksheet.Cells[row, 10].Text?.Trim() ?? "",
                         PrivateLand = worksheet.Cells[row, 11].Text?.Trim() ?? "",
                         PublicPrivateLand = worksheet.Cells[row, 12].Text?.Trim() ?? "",
-                        ConstructionBudget = ParseInt(worksheet.Cells[row, 13].Text),
-                        LandAcquisitionBudget = ParseInt(worksheet.Cells[row, 14].Text),
-                        CompensationBudget = ParseInt(worksheet.Cells[row, 15].Text),
-                        TotalBudget = ParseInt(worksheet.Cells[row, 16].Text),
+                        ConstructionBudget = ParseLong(worksheet.Cells[row, 13].Text),
+                        LandAcquisitionBudget = ParseLong(worksheet.Cells[row, 14].Text),
+                        CompensationBudget = ParseLong(worksheet.Cells[row, 15].Text),
+                        TotalBudget = ParseLong(worksheet.Cells[row, 16].Text),
                         Remarks = worksheet.Cells[row, 17].Text?.Trim() ?? "",
                         ReviewYear = worksheet.Cells[row, 18].Text?.Trim() ?? "",
                         CaseType = worksheet.Cells[row, 19].Text?.Trim() ?? "",
@@ -1962,7 +1977,8 @@ namespace RMIS.Repositories
         /// <summary>
         /// 從 Excel 行更新已存在的道路專案
         /// </summary>
-        private async Task UpdateRoadProjectFromExcelRow(ExcelRoadProjectRow row, Dictionary<string, List<string>> photoDict)
+        /// <returns>是否需要在背景以起訖路名查詢座標（CoordinateChecked 已設為 null）</returns>
+        private async Task<bool> UpdateRoadProjectFromExcelRow(ExcelRoadProjectRow row, Dictionary<string, List<string>> photoDict)
         {
             var distName = row.AdministrativeDistrict;
             var adminDistId = _mapDBContext.AdminDist.FirstOrDefault(ad => ad.Town == distName)?.Id
@@ -2004,10 +2020,30 @@ namespace RMIS.Repositories
             roadProject.RCCount              = row.RCCount;
             roadProject.TinHouseCount        = row.TinHouseCount;
             roadProject.ReviewResult         = row.ReviewResult;
-            roadProject.CoordinateChecked    = !string.IsNullOrWhiteSpace(row.ExpansionRangeJson) ? true
-                                             : (!string.IsNullOrWhiteSpace(row.StartPoint) || !string.IsNullOrWhiteSpace(row.EndPoint)) ? null
-                                             : false;
             roadProject.UpdateTime           = DateTime.Now;
+
+            // 座標狀態（CoordinateChecked：true = 已確認、false = 待確認、null = 背景查詢座標中，前端禁止編輯）
+            //   Excel 有座標                       → true
+            //   Excel 無座標、專案已有範圍點       → 保留原狀態（原為 null 則改 false，避免卡在無法編輯）
+            //   Excel 無座標、無範圍點、有起訖路名 → null，並交由呼叫端加入背景查詢
+            //   其他                               → false
+            var newRangePoints = ParseCoordinatesJson(row.ExpansionRangeJson);
+            var hasExistingPoints = roadProject.PlannedExpansionId.HasValue &&
+                await _mapDBContext.Points.AnyAsync(p => p.AreaId == roadProject.PlannedExpansionId.Value);
+            var needsGeocode = false;
+
+            if (newRangePoints.Count > 0)
+                roadProject.CoordinateChecked = true;
+            else if (hasExistingPoints)
+                roadProject.CoordinateChecked = roadProject.CoordinateChecked ?? false;
+            else if (roadProject.PlannedExpansionId.HasValue &&
+                     (!string.IsNullOrWhiteSpace(row.StartPoint) || !string.IsNullOrWhiteSpace(row.EndPoint)))
+            {
+                roadProject.CoordinateChecked = null;
+                needsGeocode = true;
+            }
+            else
+                roadProject.CoordinateChecked = false;
 
             var projectPropObj = new Dictionary<string, string>
             {
@@ -2036,7 +2072,6 @@ namespace RMIS.Repositories
 
             // 重建預拓範圍 Points
             // Excel 未提供座標時保留現有 Points，避免覆蓋已人工驗證的座標
-            var newRangePoints = ParseCoordinatesJson(row.ExpansionRangeJson);
             if (roadProject.PlannedExpansionId.HasValue)
             {
                 var expansionArea = await _mapDBContext.Areas.FindAsync(roadProject.PlannedExpansionId.Value);
@@ -2124,6 +2159,8 @@ namespace RMIS.Repositories
                     });
                 }
             }
+
+            return needsGeocode;
         }
 
         /// <summary>
@@ -2325,13 +2362,18 @@ namespace RMIS.Repositories
         }
 
         /// <summary>
-        /// 透過 Nominatim API 搜尋路名座標
-        /// 回傳第一筆符合條件（包含「臺灣」且包含行政區）的座標，若無結果則回傳 null
+        /// 透過 Google Maps Geocoding API 搜尋路名座標
+        /// 回傳第一筆位於桃園市且包含行政區的座標，若無結果則回傳 null
         /// </summary>
         private async Task<(double lat, double lng)?> SearchNominatimAsync(string district, string roadName)
         {
             if (string.IsNullOrWhiteSpace(roadName)) return null;
 
+            var found = await _googleGeocoder.SearchAsync(district, roadName);
+            if (found.Count > 0) return (found[0].Lat, found[0].Lng);
+            return null;
+
+            /* ── 原國土測繪中心 TextQueryAddress（已停用，改用 Google Maps）──
             try
             {
                 var client = _httpClientFactory.CreateClient();
@@ -2374,6 +2416,7 @@ namespace RMIS.Repositories
             }
 
             return null;
+            */
         }
 
         /// <summary>

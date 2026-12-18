@@ -30,13 +30,13 @@ namespace RMIS.Models.Admin
         /// 公私土地數量
         public int PublicPrivateLand { get; set; }
         /// 工程經費（單位：萬元）
-        public int ConstructionBudget { get; set; }
+        public long ConstructionBudget { get; set; }
         /// 用地經費（單位：萬元）
-        public int LandAcquisitionBudget { get; set; }
+        public long LandAcquisitionBudget { get; set; }
         /// 補償經費（單位：萬元）
-        public int CompensationBudget { get; set; }
+        public long CompensationBudget { get; set; }
         /// 合計經費（單位：萬元）
-        public int TotalBudget { get; set; }
+        public long TotalBudget { get; set; }
         public string Remarks { get; set; }
 
         /// 預拓範圍（經緯度陣列，格式：["緯度,經度", ...]）

@@ -30,13 +30,13 @@ namespace RMIS.Models.sql
         /// 公私土地數量
         public string? PublicPrivateLand { get; set; }
         /// 工程經費（單位：萬元）
-        public int? ConstructionBudget { get; set; }
+        public long? ConstructionBudget { get; set; }
         /// 用地經費（單位：萬元）
-        public int? LandAcquisitionBudget { get; set; }
+        public long? LandAcquisitionBudget { get; set; }
         /// 補償經費（單位：萬元）
-        public int? CompensationBudget { get; set; }
+        public long? CompensationBudget { get; set; }
         /// 合計經費（單位：萬元）
-        public int? TotalBudget { get; set; }
+        public long? TotalBudget { get; set; }
         /// 備註
         public string? Remarks { get; set; }
         /// <summary>

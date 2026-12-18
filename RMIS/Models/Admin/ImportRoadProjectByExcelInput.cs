@@ -36,10 +36,10 @@ namespace RMIS.Models.Admin
         public string PublicLand { get; set; } = "";
         public string PrivateLand { get; set; } = "";
         public string PublicPrivateLand { get; set; } = "";
-        public int ConstructionBudget { get; set; }
-        public int LandAcquisitionBudget { get; set; }
-        public int CompensationBudget { get; set; }
-        public int TotalBudget { get; set; }
+        public long ConstructionBudget { get; set; }
+        public long LandAcquisitionBudget { get; set; }
+        public long CompensationBudget { get; set; }
+        public long TotalBudget { get; set; }
         public string Remarks { get; set; } = "";
         public string ReviewYear { get; set; } = "";
         public string CaseType { get; set; } = "";

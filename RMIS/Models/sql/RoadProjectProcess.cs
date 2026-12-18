@@ -152,12 +152,12 @@ namespace RMIS.Models.sql
         /// <summary>
         /// 用地經費
         /// </summary>
-        public int? LandAcquisitionBudget { get; set; }
+        public long? LandAcquisitionBudget { get; set; }
 
         /// <summary>
         /// 工程經費
         /// </summary>
-        public int? ConstructionBudget { get; set; }
+        public long? ConstructionBudget { get; set; }
 
         /// <summary>
         /// 佐證文件

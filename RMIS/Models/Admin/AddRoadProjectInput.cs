@@ -42,16 +42,16 @@ namespace RMIS.Models.Admin
         public int PublicPrivateLand { get; set; }
 
         // 工程經費
-        public int ConstructionBudget { get; set; }
+        public long ConstructionBudget { get; set; }
 
         // 用地經費
-        public int LandBudget { get; set; }
+        public long LandBudget { get; set; }
 
         // 補償經費
-        public int CompensationBudget { get; set; }
+        public long CompensationBudget { get; set; }
 
         // 合計經費
-        public int TotalBudget { get; set; }
+        public long TotalBudget { get; set; }
 
         // 備註
         public string? Remark { get; set; }

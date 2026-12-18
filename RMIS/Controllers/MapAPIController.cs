@@ -908,6 +908,19 @@ namespace RMIS.Controllers
             if (string.IsNullOrWhiteSpace(q))
                 return BadRequest(new { message = "q is required" });
 
+            // 改用 Google Maps Geocoding API；回傳格式維持 { content, location = "經度,緯度" } 供前端沿用
+            var geocoder = HttpContext.RequestServices.GetRequiredService<GoogleGeocodingService>();
+            var results = (await geocoder.SearchAsync(district, q))
+                .Select(r => new
+                {
+                    content = r.Address,
+                    location = GoogleGeocodingService.ToLocationString(r)
+                })
+                .ToList();
+
+            return Ok(results);
+
+            /* ── 原國土測繪中心 TextQueryAddress（已停用，改用 Google Maps）──
             var combined = string.IsNullOrWhiteSpace(district) ? q : $"{district}{q}";
             var encoded = Uri.EscapeDataString($"台灣桃園市{combined}");
             var url = $"https://api.nlsc.gov.tw/idc/TextQueryAddress/{encoded}/20";
@@ -934,6 +947,7 @@ namespace RMIS.Controllers
                 .ToList();
 
             return Ok(results);
+            */
         }
     }
 
